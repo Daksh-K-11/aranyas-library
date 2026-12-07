@@ -345,3 +345,5 @@ poetry.toml
 
 # LSP config files
 pyrightconfig.json
+# local database backups (scripts/db_tools.py)
+backups/

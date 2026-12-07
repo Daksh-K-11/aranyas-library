@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Edit2, FolderMinus, Globe, LibraryIcon, Loader2, Lock, PenLine, Plus, RotateCcw, Save, Trash2, X } from "lucide-react"
+import { Copy, Edit2, Loader2, Lock, PenLine, RotateCcw, Save, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,22 +15,24 @@ import {
 } from "@/components/ui/alert-dialog"
 import { ResponsiveModal } from "@/components/responsive-modal"
 import { BookCover } from "@/components/book-cover"
+import { BookCopies } from "@/components/book-copies"
 import { StarRating } from "@/components/star-rating"
 import { StatusBadge } from "@/components/status"
 import { UserFieldsForm } from "@/components/add-book/user-fields-form"
 import { BookMetaForm, metaProblem, type BookMeta } from "@/components/add-book/book-meta-form"
 import { EMPTY_COVER, type CoverValue } from "@/components/add-book/cover-picker"
 import { api, errorMessage } from "@/lib/api"
-import type { Library, UserBook, UserFields } from "@/lib/types"
+import type { Shelf, UserBook, UserFields } from "@/lib/types"
 
 interface BookDetailViewProps {
   book: UserBook | null
   onClose: () => void
-  libraryId: string | null
-  libraries: Library[]
+  /** The shelf being viewed, if any. */
+  shelfId: string | null
+  shelves: Shelf[]
   facets: { genres: string[]; tags: string[] }
   onChanged: (book: UserBook) => void
-  onRemoved: (userBookId: string, scope: "library" | "everywhere") => void
+  onRemoved: (userBookId: string, scope: "shelf" | "everywhere") => void
 }
 
 function toMeta(b: UserBook["book"]): BookMeta {
@@ -57,7 +59,7 @@ function toFields(b: UserBook): UserFields {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-export function BookDetailView({ book, onClose, libraryId, libraries, facets, onChanged, onRemoved }: BookDetailViewProps) {
+export function BookDetailView({ book, onClose, shelfId, shelves, facets, onChanged, onRemoved }: BookDetailViewProps) {
   const [editing, setEditing] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [fields, setFields] = React.useState<UserFields | null>(null)
@@ -65,20 +67,20 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
   const [cover, setCover] = React.useState<CoverValue>(EMPTY_COVER)
   const [error, setError] = React.useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = React.useState(false)
-  const [deleting, setDeleting] = React.useState<"library" | "everywhere" | null>(null)
-  const [membership, setMembership] = React.useState<{ in: { id: string; name: string }[]; out: { id: string; name: string }[] } | null>(null)
-  const [libBusy, setLibBusy] = React.useState<string | null>(null)
+  const [deleting, setDeleting] = React.useState<"shelf" | "everywhere" | null>(null)
+  // The full record (with each copy's shelves), fetched when the view opens.
+  const [detail, setDetail] = React.useState<UserBook | null>(null)
 
   const currentId = book?.user_book_id
   React.useEffect(() => {
     setEditing(false)
     setError(null)
-    setMembership(null)
+    setDetail(null)
     if (!currentId) return
     let cancelled = false
     api
-      .missingLibraries(currentId)
-      .then((r) => !cancelled && setMembership({ in: r.member_of, out: r.libraries }))
+      .getBook(currentId)
+      .then((d) => !cancelled && setDetail(d))
       .catch(() => {})
     return () => {
       cancelled = true
@@ -86,10 +88,20 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
   }, [currentId])
 
   if (!book) return null
-  const b = book.book
+  const current = detail ?? book
+  const b = current.book
+
+  const applyUpdate = (updated: UserBook) => {
+    setDetail(updated)
+    onChanged(updated)
+    // On a shelf page, a book with no copy left on that shelf disappears from it.
+    if (shelfId && updated.shelf_ids && !updated.shelf_ids.includes(shelfId)) {
+      onRemoved(updated.user_book_id, "shelf")
+    }
+  }
 
   const startEdit = () => {
-    setFields(toFields(book))
+    setFields(toFields(current))
     setMeta(toMeta(b))
     setCover({ ...EMPTY_COVER, url: b.cover_url ?? null })
     setError(null)
@@ -136,7 +148,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
       }
 
       const body: Parameters<typeof api.updateBook>[1] = {}
-      const orig = toFields(book)
+      const orig = toFields(current)
       for (const k of Object.keys(fields) as (keyof UserFields)[]) {
         if (!same(fields[k], orig[k])) (body as Record<string, unknown>)[k] = fields[k]
       }
@@ -146,7 +158,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
         return
       }
       const updated = await api.updateBook(book.user_book_id, body)
-      onChanged(updated)
+      applyUpdate(updated)
       toast.success("Saved")
       setEditing(false)
     } catch (e) {
@@ -160,7 +172,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
     setSaving(true)
     try {
       const updated = await api.updateBook(book.user_book_id, { reset_overrides: true })
-      onChanged(updated)
+      applyUpdate(updated)
       toast.success("Restored the catalogue details")
       setEditing(false)
     } catch (e) {
@@ -170,12 +182,12 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
     }
   }
 
-  const remove = async (scope: "library" | "everywhere") => {
+  const remove = async (scope: "shelf" | "everywhere") => {
     setDeleting(scope)
     try {
-      if (scope === "library" && libraryId) await api.removeFromLibrary(libraryId, [book.user_book_id])
+      if (scope === "shelf" && shelfId) await api.removeFromShelf(shelfId, [book.user_book_id])
       else await api.deleteBooks([book.user_book_id])
-      toast.success(scope === "library" ? "Removed from this library" : "Book deleted")
+      toast.success(scope === "shelf" ? "Taken off this shelf" : "Book deleted")
       setConfirmDelete(false)
       onRemoved(book.user_book_id, scope)
     } catch (e) {
@@ -185,26 +197,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
     }
   }
 
-  const toggleLibrary = async (lib: { id: string; name: string }, add: boolean) => {
-    setLibBusy(lib.id)
-    try {
-      if (add) await api.addToLibrary(lib.id, [book.user_book_id])
-      else await api.removeFromLibrary(lib.id, [book.user_book_id])
-      setMembership((m) =>
-        m
-          ? add
-            ? { in: [...m.in, lib].sort((a, b) => a.name.localeCompare(b.name)), out: m.out.filter((x) => x.id !== lib.id) }
-            : { in: m.in.filter((x) => x.id !== lib.id), out: [...m.out, lib].sort((a, b) => a.name.localeCompare(b.name)) }
-          : m,
-      )
-      if (!add && lib.id === libraryId) onRemoved(book.user_book_id, "library")
-      else onChanged(book)
-    } catch (e) {
-      toast.error(errorMessage(e))
-    } finally {
-      setLibBusy(null)
-    }
-  }
+  const copies = current.copy_count ?? 1
 
   const footer = editing ? (
     <div className="flex flex-col gap-2">
@@ -213,7 +206,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
         <Button variant="outline" onClick={() => setEditing(false)} disabled={saving}>
           <X className="size-4" /> Cancel
         </Button>
-        {book.has_overrides ? (
+        {current.has_overrides ? (
           <Button variant="ghost" onClick={resetOverrides} disabled={saving} className="text-muted-foreground">
             <RotateCcw className="size-4" /> <span className="hidden sm:inline">Restore catalogue details</span>
             <span className="sm:hidden">Restore</span>
@@ -227,7 +220,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
   ) : (
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" onClick={() => setConfirmDelete(true)} className="text-destructive hover:text-destructive">
-        <Trash2 className="size-4" /> {libraryId ? "Remove" : "Delete"}
+        <Trash2 className="size-4" /> {shelfId ? "Remove" : "Delete"}
       </Button>
       <Button onClick={startEdit} className="ml-auto">
         <Edit2 className="size-4" /> Edit
@@ -249,7 +242,7 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
         {editing && fields && meta ? (
           <div className="grid gap-8">
             <section className="grid gap-5">
-              <h4 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your copy</h4>
+              <h4 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your notes & rating</h4>
               <UserFieldsForm
                 value={fields}
                 onChange={setFields}
@@ -263,8 +256,8 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
                 <h4 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Book details</h4>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {b.is_private
-                    ? "This book is private to you."
-                    : "Corrections are saved to your copy only. Other readers keep seeing the catalogue version."}
+                    ? "You entered this book yourself, so it is private to you."
+                    : "Your changes, including a new cover, are saved for you only. The shared catalogue and other readers are not affected."}
                 </p>
               </div>
               <BookMetaForm value={meta} onChange={setMeta} cover={cover} onCoverChange={setCover} showIsbn={false} />
@@ -278,16 +271,23 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
                 <div>
                   {b.subtitle ? <p className="text-muted-foreground">{b.subtitle}</p> : null}
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <StatusBadge status={book.read_status} />
-                    {book.rating ? <StarRating value={book.rating} size="md" showValue /> : (
+                    <StatusBadge status={current.read_status} />
+                    {current.rating ? (
+                      <StarRating value={current.rating} size="md" showValue />
+                    ) : (
                       <span className="text-xs text-muted-foreground">Not rated</span>
                     )}
+                    {copies > 1 ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        <Copy className="size-3" /> {copies} copies
+                      </span>
+                    ) : null}
                     {b.is_private ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                         <Lock className="size-3" /> Private book
                       </span>
                     ) : null}
-                    {book.has_overrides ? (
+                    {current.has_overrides ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                         <PenLine className="size-3" /> Edited for you
                       </span>
@@ -300,14 +300,14 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
                   <Meta label="Pages" value={b.page_count} />
                   <Meta label="ISBN" value={b.isbn_13 ?? b.isbn_10} mono />
                 </dl>
-                {book.genres.length || book.tags.length ? (
+                {current.genres.length || current.tags.length ? (
                   <div className="flex flex-wrap gap-1.5">
-                    {book.genres.map((g) => (
+                    {current.genres.map((g) => (
                       <span key={g} className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground">
                         {g}
                       </span>
                     ))}
-                    {book.tags.map((t) => (
+                    {current.tags.map((t) => (
                       <span key={t} className="rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground">
                         #{t}
                       </span>
@@ -324,54 +324,21 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
               </section>
             ) : null}
 
-            {book.personal_notes ? (
+            {current.personal_notes ? (
               <section className="rounded-xl border bg-muted/40 p-4">
                 <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Your notes</h4>
-                <p className="whitespace-pre-line text-sm italic leading-relaxed">{book.personal_notes}</p>
+                <p className="whitespace-pre-line text-sm italic leading-relaxed">{current.personal_notes}</p>
               </section>
             ) : null}
 
-            {libraries.length ? (
-              <section>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Libraries</h4>
-                {!membership ? (
-                  <div className="h-8 w-48 animate-pulse rounded-full bg-muted" />
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {membership.in.map((l) => {
-                      const pub = libraries.find((x) => x.id === l.id)?.is_public
-                      return (
-                        <span key={l.id} className="inline-flex items-center gap-1 rounded-full bg-primary py-1 pl-3 pr-1 text-xs text-primary-foreground">
-                          {pub ? <Globe className="size-3" /> : <LibraryIcon className="size-3" />}
-                          {l.name}
-                          <button
-                            type="button"
-                            onClick={() => toggleLibrary(l, false)}
-                            disabled={libBusy === l.id}
-                            className="ml-0.5 inline-flex size-5 items-center justify-center rounded-full hover:bg-primary-foreground/20"
-                            aria-label={`Remove from ${l.name}`}
-                          >
-                            {libBusy === l.id ? <Loader2 className="size-3 animate-spin" /> : <FolderMinus className="size-3" />}
-                          </button>
-                        </span>
-                      )
-                    })}
-                    {membership.out.map((l) => (
-                      <button
-                        key={l.id}
-                        type="button"
-                        onClick={() => toggleLibrary(l, true)}
-                        disabled={libBusy === l.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-dashed px-3 py-1 text-xs text-muted-foreground transition hover:border-solid hover:bg-muted hover:text-foreground"
-                      >
-                        {libBusy === l.id ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
-                        {l.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            ) : null}
+            {detail ? (
+              <BookCopies book={detail} shelves={shelves} onChanged={applyUpdate} />
+            ) : (
+              <div className="grid gap-2">
+                <div className="h-3 w-24 animate-pulse rounded bg-muted" />
+                <div className="h-8 w-56 animate-pulse rounded-full bg-muted" />
+              </div>
+            )}
           </div>
         )}
       </ResponsiveModal>
@@ -379,18 +346,18 @@ export function BookDetailView({ book, onClose, libraryId, libraries, facets, on
       <AlertDialog open={confirmDelete} onOpenChange={(o) => !deleting && setConfirmDelete(o)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{libraryId ? "Remove this book?" : "Delete this book?"}</AlertDialogTitle>
+            <AlertDialogTitle>{shelfId ? "Remove this book?" : "Delete this book?"}</AlertDialogTitle>
             <AlertDialogDescription>
-              {libraryId
-                ? "Remove it from this library only, or delete it from your collection completely, including every library and your notes."
-                : "This removes the book, your notes and rating from your collection and from every library. This cannot be undone."}
+              {shelfId
+                ? `Take ${copies > 1 ? "all its copies" : "it"} off this shelf only, or delete the book from your collection completely, including every shelf and your notes.`
+                : `This removes the book${copies > 1 ? ` and all ${copies} copies` : ""}, your notes and rating from your collection and from every shelf. This cannot be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2">
             <AlertDialogCancel disabled={!!deleting}>Cancel</AlertDialogCancel>
-            {libraryId ? (
-              <Button variant="outline" onClick={() => remove("library")} disabled={!!deleting}>
-                {deleting === "library" && <Loader2 className="size-4 animate-spin" />} Remove from library
+            {shelfId ? (
+              <Button variant="outline" onClick={() => remove("shelf")} disabled={!!deleting}>
+                {deleting === "shelf" && <Loader2 className="size-4 animate-spin" />} Take off shelf
               </Button>
             ) : null}
             <Button variant="destructive" onClick={() => remove("everywhere")} disabled={!!deleting}>

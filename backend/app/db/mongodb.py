@@ -13,11 +13,12 @@ db = client[DB_NAME]
 books_collection = db.books
 users_collection = db.users
 user_books_collection = db.user_books
-libraries_collection = db.libraries
-library_books_collection = db.library_books
+shelves_collection = db.shelves
+shelf_books_collection = db.shelf_books
 isbn_misses_collection = db.isbn_misses
 otp_codes_collection = db.otp_codes
 otp_sends_collection = db.otp_sends
+migrations_collection = db.schema_migrations
 
 _covers_bucket = None
 

@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { BookOpen, Library, Lock, Search } from "lucide-react"
+import { BookOpen, Copy, Library, Lock, Search, SquareLibrary } from "lucide-react"
 import { BookCover } from "@/components/book-cover"
 import { PaginationBar } from "@/components/pagination-bar"
 import { ResponsiveModal } from "@/components/responsive-modal"
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useDebounce } from "@/hooks/use-debounce"
 import { ApiError, api, errorMessage } from "@/lib/api"
-import type { PublicBook, PublicLibraryPage } from "@/lib/types"
+import type { PublicBook, PublicPage as PublicPageData } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 24
@@ -24,15 +24,22 @@ const SORTS = [
   { value: "published_year:desc", label: "Newest editions" },
 ]
 
-export function PublicLibrary({ slug }: { slug: string }) {
+export type PublicKind = "shelf" | "collection"
+
+const WORDS: Record<PublicKind, { label: string; noun: string }> = {
+  shelf: { label: "Shared shelf", noun: "shelf" },
+  collection: { label: "Shared collection", noun: "collection" },
+}
+
+export function PublicPage({ kind, slug }: { kind: PublicKind; slug: string }) {
   return (
     <React.Suspense fallback={null}>
-      <PublicLibraryInner slug={slug} />
+      <PublicPageInner kind={kind} slug={slug} />
     </React.Suspense>
   )
 }
 
-function PublicLibraryInner({ slug }: { slug: string }) {
+function PublicPageInner({ kind, slug }: { kind: PublicKind; slug: string }) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -40,11 +47,12 @@ function PublicLibraryInner({ slug }: { slug: string }) {
   const genre = params.get("genre") ?? ""
   const sortValue = SORTS.some((s) => s.value === params.get("sort")) ? params.get("sort")! : SORTS[0].value
   const [sort, order] = sortValue.split(":") as [string, "asc" | "desc"]
+  const words = WORDS[kind]
 
   const [search, setSearch] = React.useState(params.get("q") ?? "")
   const q = useDebounce(search.trim(), 350)
 
-  const [data, setData] = React.useState<PublicLibraryPage | null>(null)
+  const [data, setData] = React.useState<PublicPageData | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<{ notFound: boolean; message: string } | null>(null)
   const [selected, setSelected] = React.useState<PublicBook | null>(null)
@@ -71,8 +79,10 @@ function PublicLibraryInner({ slug }: { slug: string }) {
   React.useEffect(() => {
     const ctrl = new AbortController()
     setLoading(true)
-    api
-      .publicLibrary(slug, { q: params.get("q") ?? "", genre, page, page_size: PAGE_SIZE, sort, order }, ctrl.signal)
+    const query = { q: params.get("q") ?? "", genre, page, page_size: PAGE_SIZE, sort, order }
+    const req =
+      kind === "shelf" ? api.publicShelf(slug, query, ctrl.signal) : api.publicCollection(slug, query, ctrl.signal)
+    req
       .then((d) => {
         setData(d)
         setError(null)
@@ -83,7 +93,7 @@ function PublicLibraryInner({ slug }: { slug: string }) {
       })
       .finally(() => !ctrl.signal.aborted && setLoading(false))
     return () => ctrl.abort()
-  }, [slug, params, genre, page, sort, order])
+  }, [kind, slug, params, genre, page, sort, order])
 
   if (error?.notFound) {
     return (
@@ -92,9 +102,9 @@ function PublicLibraryInner({ slug }: { slug: string }) {
           <div className="mb-5 flex size-16 items-center justify-center rounded-full bg-secondary">
             <Lock className="size-7 text-muted-foreground" />
           </div>
-          <h1 className="font-serif text-2xl font-semibold">This library isn&apos;t available</h1>
+          <h1 className="font-serif text-2xl font-semibold">This {words.noun} isn&apos;t available</h1>
           <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-            The link may be wrong, or the owner has made the library private or created a new link.
+            The link may be wrong, or the owner has made the {words.noun} private or created a new link.
           </p>
           <Button asChild className="mt-6 rounded-full">
             <Link href="/">Create your own library</Link>
@@ -104,19 +114,34 @@ function PublicLibraryInner({ slug }: { slug: string }) {
     )
   }
 
-  const lib = data?.library
+  const info = data?.shelf ?? data?.collection
 
   return (
     <Shell>
       <section className="border-b bg-secondary/40">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
-          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Shared library</p>
-          {lib ? (
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{words.label}</p>
+          {info ? (
             <>
-              <h1 className="mt-2 break-words font-serif text-3xl font-semibold sm:text-5xl">{lib.name}</h1>
+              <h1 className="mt-2 break-words font-serif text-3xl font-semibold sm:text-5xl">{info.name}</h1>
               <p className="mt-2 text-muted-foreground">
-                {lib.book_count} book{lib.book_count === 1 ? "" : "s"}
+                {info.book_count} book{info.book_count === 1 ? "" : "s"}
               </p>
+              {info.shelves?.length ? (
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {info.shelves.map((s) => (
+                    <Link
+                      key={s.slug}
+                      href={`/shelf/${s.slug}`}
+                      className="inline-flex items-center gap-1.5 rounded-full border bg-background px-3 py-1.5 text-sm transition hover:bg-muted"
+                    >
+                      <SquareLibrary className="size-3.5 text-muted-foreground" />
+                      {s.name}
+                      <span className="text-xs text-muted-foreground">{s.book_count}</span>
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
             </>
           ) : (
             <div className="mt-3 space-y-3">
@@ -138,17 +163,17 @@ function PublicLibraryInner({ slug }: { slug: string }) {
               placeholder="Search by title or author"
               maxLength={200}
               className="h-10 rounded-full pl-9"
-              aria-label="Search this library"
+              aria-label={`Search this ${words.noun}`}
             />
           </div>
-          <div className="flex flex-wrap sm:flex-nowrap gap-2">
+          <div className="flex flex-wrap gap-2 sm:flex-nowrap">
             <Select value={genre || "all"} onValueChange={(v) => setParams({ genre: v === "all" ? null : v })}>
-              <SelectTrigger className="h-10 flex-1 sm:w-44 sm:flex-none rounded-full" aria-label="Genre">
+              <SelectTrigger className="h-10 flex-1 rounded-full sm:w-44 sm:flex-none" aria-label="Genre">
                 <SelectValue placeholder="All genres" />
               </SelectTrigger>
-              <SelectContent className="max-h-80 z-[100]">
+              <SelectContent className="z-[100] max-h-80">
                 <SelectItem value="all">All genres</SelectItem>
-                {lib?.genres?.map((g) => (
+                {info?.genres?.map((g) => (
                   <SelectItem key={g} value={g}>
                     {g}
                   </SelectItem>
@@ -156,10 +181,10 @@ function PublicLibraryInner({ slug }: { slug: string }) {
               </SelectContent>
             </Select>
             <Select value={sortValue} onValueChange={(v) => setParams({ sort: v })}>
-              <SelectTrigger className="h-10 flex-1 sm:w-44 sm:flex-none rounded-full" aria-label="Sort">
+              <SelectTrigger className="h-10 flex-1 rounded-full sm:w-44 sm:flex-none" aria-label="Sort">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="max-h-80 z-[100]">
+              <SelectContent className="z-[100] max-h-80">
                 {SORTS.map((s) => (
                   <SelectItem key={s.value} value={s.value}>
                     {s.label}
@@ -196,11 +221,18 @@ function PublicLibraryInner({ slug }: { slug: string }) {
                   onClick={() => setSelected(b)}
                   className="group text-left focus-visible:outline-none"
                 >
-                  <BookCover
-                    url={b.cover_url}
-                    title={b.title}
-                    className="w-full transition group-hover:-translate-y-1 group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-ring"
-                  />
+                  <div className="relative">
+                    <BookCover
+                      url={b.cover_url}
+                      title={b.title}
+                      className="w-full transition group-hover:-translate-y-1 group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-ring"
+                    />
+                    {b.copies && b.copies > 1 ? (
+                      <span className="absolute right-1.5 top-1.5 rounded-full bg-background/90 px-1.5 py-0.5 text-[10px] font-semibold shadow">
+                        ×{b.copies}
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="mt-2 line-clamp-2 text-sm font-medium leading-snug">{b.title}</p>
                   <p className="line-clamp-1 text-xs text-muted-foreground">{b.authors.join(", ") || "Unknown author"}</p>
                 </button>
@@ -222,7 +254,7 @@ function PublicLibraryInner({ slug }: { slug: string }) {
           <div className="flex min-h-[40vh] flex-col items-center justify-center text-center">
             <BookOpen className="mb-3 size-10 text-muted-foreground/50" />
             <p className="text-muted-foreground">
-              {params.get("q") || genre ? "No books match your search." : "This library has no books yet."}
+              {params.get("q") || genre ? "No books match your search." : `This ${words.noun} has no books yet.`}
             </p>
           </div>
         )}
@@ -251,6 +283,14 @@ function PublicLibraryInner({ slug }: { slug: string }) {
                   <div>
                     <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">ISBN</dt>
                     <dd className="font-mono text-xs">{selected.isbn_13}</dd>
+                  </div>
+                ) : null}
+                {selected.copies && selected.copies > 1 ? (
+                  <div>
+                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Copies</dt>
+                    <dd className="inline-flex items-center gap-1">
+                      <Copy className="size-3.5 text-muted-foreground" /> {selected.copies}
+                    </dd>
                   </div>
                 ) : null}
               </dl>

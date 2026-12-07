@@ -135,8 +135,8 @@ export function BookMetaForm({
           <p className="-mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
             <Info className="mt-0.5 size-3.5 shrink-0" />
             {value.isbn.trim()
-              ? "Books with an ISBN are added to the shared catalogue, so other readers can find them too."
-              : "Without an ISBN the book stays private to your account."}
+              ? "Books you type in yourself stay private to your account, even with an ISBN. Only data from the book catalogues is shared."
+              : "Books you type in yourself stay private to your account."}
           </p>
         )
       ) : null}

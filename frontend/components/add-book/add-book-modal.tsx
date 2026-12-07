@@ -6,6 +6,7 @@ import {
   Barcode,
   BookPlus,
   CheckCircle2,
+  CopyPlus,
   Keyboard,
   Loader2,
   PenLine,
@@ -21,12 +22,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ResponsiveModal } from "@/components/responsive-modal"
 import { BookCover } from "@/components/book-cover"
 import { BarcodeScanner } from "@/components/add-book/barcode-scanner"
-import { LibraryPicker, UserFieldsForm } from "@/components/add-book/user-fields-form"
+import { ShelfPicker, UserFieldsForm } from "@/components/add-book/user-fields-form"
 import { BookMetaForm, EMPTY_META, metaProblem, metaToPayload, type BookMeta } from "@/components/add-book/book-meta-form"
 import { EMPTY_COVER, type CoverValue } from "@/components/add-book/cover-picker"
-import { ApiError, api, errorMessage } from "@/lib/api"
+import { ApiError, api, errorMessage, type AddResult } from "@/lib/api"
 import { cleanIsbn, isbnProblem } from "@/lib/isbn"
-import { EMPTY_USER_FIELDS, type Book, type Library, type SearchCandidate, type UserBook, type UserFields } from "@/lib/types"
+import { EMPTY_USER_FIELDS, type Book, type SearchCandidate, type Shelf, type UserBook, type UserFields } from "@/lib/types"
 
 type Step = "find" | "notfound" | "review" | "manual"
 
@@ -43,13 +44,13 @@ const SOURCE_LABEL: Record<string, string> = {
 interface AddBookModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  libraries: Library[]
-  activeLibraryId: string | null
+  shelves: Shelf[]
+  activeShelfId: string | null
   facets: { genres: string[]; tags: string[] }
   onAdded: (item: UserBook) => void
 }
 
-export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, facets, onAdded }: AddBookModalProps) {
+export function AddBookModal({ open, onOpenChange, shelves, activeShelfId, facets, onAdded }: AddBookModalProps) {
   const [step, setStep] = React.useState<Step>("find")
   const [tab, setTab] = React.useState<"scan" | "search" | "isbn">("scan")
   const [isbn, setIsbn] = React.useState("")
@@ -66,7 +67,8 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
   const [meta, setMeta] = React.useState<BookMeta>(EMPTY_META)
   const [cover, setCover] = React.useState<CoverValue>(EMPTY_COVER)
   const [fields, setFields] = React.useState<UserFields>(EMPTY_USER_FIELDS)
-  const [libraryIds, setLibraryIds] = React.useState<string[]>([])
+  const [shelfIds, setShelfIds] = React.useState<string[]>([])
+  const [copyLabel, setCopyLabel] = React.useState("")
   const [saving, setSaving] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
   // Genres we pre-filled from catalogue subjects, and which catalogue they came from.
@@ -84,11 +86,12 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
     setMeta(EMPTY_META)
     setCover(EMPTY_COVER)
     setFields(EMPTY_USER_FIELDS)
+    setCopyLabel("")
     setAuto(null)
     setSuggested(undefined)
     setFormError(null)
-    setLibraryIds(activeLibraryId ? [activeLibraryId] : [])
-  }, [activeLibraryId])
+    setShelfIds(activeShelfId ? [activeShelfId] : [])
+  }, [activeShelfId])
 
   React.useEffect(() => {
     if (open) reset()
@@ -107,7 +110,7 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
   }
 
   const sourceName = (b: Book) =>
-    b.source === "user_submitted" ? "the catalogue" : (SOURCE_LABEL[b.sources?.[0] ?? ""] ?? "the catalogue")
+    b.is_private ? "your own entry" : (SOURCE_LABEL[b.sources?.[0] ?? ""] ?? "the catalogue")
 
   // Suggestions for this book, worked out by the server from its catalogue subjects.
   const [suggested, setSuggested] = React.useState<{ genres: string[]; tags: string[] } | undefined>()
@@ -200,19 +203,23 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
   }
 
   // ------------------------------------------------------------ save
-  const finish = (res: { created: boolean; item: UserBook; added_to_libraries: number }) => {
+  const finish = (res: AddResult) => {
     if (res.created) toast.success(`Added “${res.item.book.title}”`)
-    else if (res.added_to_libraries) toast.success("Already in your books. Added to the selected libraries.")
+    else if (res.copy_added) toast.success(`Added another copy of “${res.item.book.title}”. You now have ${res.item.copy_count}.`)
+    else if (res.added_to_shelves) toast.success("Already in your books. Put it on the selected shelves.")
     else toast.info("This book is already in your collection.")
     onAdded(res.item)
     onOpenChange(false)
   }
 
+  const owned = (found?.owned_copies ?? 0) > 0 || !!found?.user_book_id
+
   const saveFound = async () => {
     if (!found?.id) return
     setSaving(true)
     try {
-      finish(await api.addBook(found.id, fields, libraryIds))
+      const copy = copyLabel.trim() ? { label: copyLabel.trim() } : undefined
+      finish(await api.addBook(found.id, fields, shelfIds, { addCopy: owned, copy }))
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -233,7 +240,8 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
         ...metaToPayload(meta),
         cover_url: !cover.blob && cover.url?.startsWith("https://") ? cover.url : null,
         ...fields,
-        library_ids: libraryIds,
+        shelf_ids: shelfIds,
+        copy_info: copyLabel.trim() ? { label: copyLabel.trim() } : null,
       }
       finish(await api.addManualBook(payload, cover.blob))
     } catch (e) {
@@ -250,7 +258,15 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
   }
 
   const title =
-    step === "review" ? "Add this book?" : step === "manual" ? "Add a book manually" : step === "notfound" ? "Book not found" : "Add a book"
+    step === "review"
+      ? owned
+        ? "Add another copy?"
+        : "Add this book?"
+      : step === "manual"
+        ? "Add a book manually"
+        : step === "notfound"
+          ? "Book not found"
+          : "Add a book"
 
   const footer =
     step === "review" ? (
@@ -258,9 +274,9 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
         <Button variant="outline" onClick={back} className="gap-1">
           <ArrowLeft className="size-4" /> Back
         </Button>
-        <Button onClick={saveFound} disabled={saving} className="flex-1 sm:flex-none sm:ml-auto">
-          {saving ? <Loader2 className="size-4 animate-spin" /> : <BookPlus className="size-4" />}
-          {found?.user_book_id ? "Update libraries" : "Add to my books"}
+        <Button onClick={saveFound} disabled={saving} className="flex-1 sm:ml-auto sm:flex-none">
+          {saving ? <Loader2 className="size-4 animate-spin" /> : owned ? <CopyPlus className="size-4" /> : <BookPlus className="size-4" />}
+          {owned ? "Add another copy" : "Add to my books"}
         </Button>
       </div>
     ) : step === "manual" ? (
@@ -270,13 +286,26 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
           <Button variant="outline" onClick={back} className="gap-1">
             <ArrowLeft className="size-4" /> Back
           </Button>
-          <Button onClick={saveManual} disabled={saving} className="flex-1 sm:flex-none sm:ml-auto">
+          <Button onClick={saveManual} disabled={saving} className="flex-1 sm:ml-auto sm:flex-none">
             {saving ? <Loader2 className="size-4 animate-spin" /> : <BookPlus className="size-4" />}
             Save book
           </Button>
         </div>
       </div>
     ) : undefined
+
+  const copyLabelField = (
+    <div className="grid gap-2">
+      <Label htmlFor="copy-label">Copy label (optional)</Label>
+      <Input
+        id="copy-label"
+        value={copyLabel}
+        onChange={(e) => setCopyLabel(e.target.value)}
+        maxLength={60}
+        placeholder="e.g. Hardcover, Signed, Gift from Mum"
+      />
+    </div>
+  )
 
   return (
     <ResponsiveModal
@@ -446,17 +475,19 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
               <p className="mt-1 text-xs text-muted-foreground">
                 {[found.publisher, found.published_year, found.isbn_13 && `ISBN ${found.isbn_13}`].filter(Boolean).join(" · ")}
               </p>
-              {found.sources?.length || found.source === "user_submitted" ? (
+              {found.is_private ? (
+                <p className="mt-2 text-[11px] text-muted-foreground/80">Source: your own entry (only you can see it)</p>
+              ) : found.sources?.length ? (
                 <p className="mt-2 text-[11px] text-muted-foreground/80">
-                  Source:{" "}
-                  {found.source === "user_submitted"
-                    ? "added by a reader"
-                    : found.sources?.map((s) => SOURCE_LABEL[s] ?? s).filter((v, i, a) => a.indexOf(v) === i).join(", ")}
+                  Source: {found.sources.map((s) => SOURCE_LABEL[s] ?? s).filter((v, i, a) => a.indexOf(v) === i).join(", ")}
                 </p>
               ) : null}
-              {found.user_book_id ? (
+              {owned ? (
                 <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-xs font-medium text-[color:var(--success)]">
-                  <CheckCircle2 className="size-3.5" /> Already in your books
+                  <CheckCircle2 className="size-3.5" />
+                  {found.owned_copies && found.owned_copies > 1
+                    ? `You have ${found.owned_copies} copies`
+                    : "Already in your books"}
                 </p>
               ) : null}
             </div>
@@ -465,17 +496,27 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
             <p className="line-clamp-5 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{found.description}</p>
           ) : null}
 
-          <LibraryPicker libraries={libraries} value={libraryIds} onChange={setLibraryIds} />
-          {!found.user_book_id ? (
-            <UserFieldsForm
-              value={fields}
-              onChange={setFields}
-              genreSuggestions={facets.genres}
-              tagSuggestions={facets.tags}
-              featured={featured}
-              autoFilledFrom={autoFrom}
-            />
-          ) : null}
+          {owned ? (
+            <div className="grid gap-5 rounded-xl border bg-muted/30 p-4">
+              <p className="text-sm text-muted-foreground">
+                Got another copy? It will be listed under the same book, with its own label and shelves. Your rating and notes stay shared between copies.
+              </p>
+              {copyLabelField}
+              <ShelfPicker shelves={shelves} value={shelfIds} onChange={setShelfIds} label="Put the new copy on shelves" />
+            </div>
+          ) : (
+            <>
+              <ShelfPicker shelves={shelves} value={shelfIds} onChange={setShelfIds} />
+              <UserFieldsForm
+                value={fields}
+                onChange={setFields}
+                genreSuggestions={facets.genres}
+                tagSuggestions={facets.tags}
+                featured={featured}
+                autoFilledFrom={autoFrom}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -484,7 +525,8 @@ export function AddBookModal({ open, onOpenChange, libraries, activeLibraryId, f
           <BookMetaForm value={meta} onChange={setMeta} cover={cover} onCoverChange={setCover} />
           <div className="grid gap-5 border-t pt-6">
             <h4 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your copy</h4>
-            <LibraryPicker libraries={libraries} value={libraryIds} onChange={setLibraryIds} />
+            {copyLabelField}
+            <ShelfPicker shelves={shelves} value={shelfIds} onChange={setShelfIds} />
             <UserFieldsForm
               value={fields}
               onChange={setFields}

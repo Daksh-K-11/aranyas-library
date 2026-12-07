@@ -20,6 +20,8 @@ async def _with_ownership(book: dict, user_id: str) -> dict:
     out = serialize_book(book)
     ub = await user_book_for(user_id, book["_id"])
     out["user_book_id"] = str(ub["_id"]) if ub else None
+    # how many copies the user already owns (0 = not in their collection)
+    out["owned_copies"] = max(1, len(ub.get("copies") or [])) if ub else 0
     return out
 
 

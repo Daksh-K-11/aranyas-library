@@ -9,8 +9,8 @@ from app.db.mongodb import (
     isbn_misses_collection,
     otp_codes_collection,
     otp_sends_collection,
-    libraries_collection,
-    library_books_collection,
+    shelf_books_collection,
+    shelves_collection,
     user_books_collection,
     users_collection,
 )
@@ -18,6 +18,9 @@ from app.db.mongodb import (
 log = logging.getLogger("library.indexes")
 
 STRING_ONLY = lambda f: {f: {"$type": "string"}}  # noqa: E731
+# ISBNs are unique only among shared catalogue books. Private (hand-entered)
+# books may repeat an ISBN: they belong to one user and never reach others.
+CATALOG_ISBN = lambda f: {"catalog": True, f: {"$type": "string"}}  # noqa: E731
 
 
 async def _ensure(collection, keys, **opts):
@@ -63,16 +66,22 @@ async def ensure_indexes():
     # users
     await _ensure(users_collection, [("email", ASCENDING)], unique=True, name="users_email_idx")
 
-    # books: ISBNs are unique only when present (private manual books have none)
+    # users: optional public link for "all my books"
+    await _ensure(
+        users_collection, [("collection.slug", ASCENDING)], unique=True,
+        partialFilterExpression=STRING_ONLY("collection.slug"), name="users_collection_slug_idx",
+    )
+
+    # books: ISBNs unique within the shared catalogue only
     await _ensure(
         books_collection, [("isbn_13", ASCENDING)], unique=True,
-        partialFilterExpression=STRING_ONLY("isbn_13"), name="books_isbn13_idx",
+        partialFilterExpression=CATALOG_ISBN("isbn_13"), name="books_isbn13_idx",
     )
     await _ensure(
         books_collection, [("isbn_10", ASCENDING)], unique=True,
-        partialFilterExpression=STRING_ONLY("isbn_10"), name="books_isbn10_idx",
+        partialFilterExpression=CATALOG_ISBN("isbn_10"), name="books_isbn10_idx",
     )
-    await _ensure(books_collection, [("owner_user_id", ASCENDING)], name="books_owner_idx")
+    await _ensure(books_collection, [("owner_user_id", ASCENDING), ("isbn_13", ASCENDING)], name="books_owner_idx")
     existing = await books_collection.index_information()
     if "books_text_idx" not in existing:
         await books_collection.create_index(
@@ -94,18 +103,19 @@ async def ensure_indexes():
     )
     await _ensure(user_books_collection, [("book_id", ASCENDING)], name="ub_book_idx")
 
-    # libraries
-    await _ensure(libraries_collection, [("user_id", ASCENDING)], name="libs_user_idx")
-    await _ensure(libraries_collection, [("slug", ASCENDING)], unique=True, name="libs_slug_unique_idx")
+    # shelves
+    await _ensure(shelves_collection, [("user_id", ASCENDING), ("created_at", ASCENDING)], name="shelves_user_idx")
+    await _ensure(shelves_collection, [("slug", ASCENDING)], unique=True, name="shelves_slug_unique_idx")
 
-    # library_books
+    # shelf_books: one row per copy per shelf
     await _ensure(
-        library_books_collection, [("library_id", ASCENDING), ("user_book_id", ASCENDING)],
-        unique=True, name="lb_library_userbook_unique_idx",
+        shelf_books_collection, [("shelf_id", ASCENDING), ("copy_id", ASCENDING)],
+        unique=True, name="sb_shelf_copy_unique_idx",
     )
-    await _ensure(library_books_collection, [("user_book_id", ASCENDING)], name="lb_userbook_idx")
+    await _ensure(shelf_books_collection, [("user_book_id", ASCENDING)], name="sb_userbook_idx")
+    await _ensure(shelf_books_collection, [("copy_id", ASCENDING)], name="sb_copy_idx")
     await _ensure(
-        library_books_collection, [("library_id", ASCENDING), ("added_at", DESCENDING)], name="lb_library_addedat_idx"
+        shelf_books_collection, [("shelf_id", ASCENDING), ("added_at", DESCENDING)], name="sb_shelf_addedat_idx"
     )
 
     # negative lookup cache, expires after a day

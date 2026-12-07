@@ -4,18 +4,15 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
   BookOpen,
-  Copy,
   Edit3,
-  ExternalLink,
   Globe,
   LibraryIcon,
   Loader2,
-  Lock,
   LogOut,
   MoreHorizontal,
   Plus,
-  RefreshCw,
   Share2,
+  SquareLibrary,
   Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -58,43 +55,45 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { ShareCollectionDialog, ShareShelfDialog } from "@/components/share-dialog"
 import { api, errorMessage } from "@/lib/api"
 import { clearToken } from "@/lib/auth"
-import type { Library } from "@/lib/types"
+import type { Shelf } from "@/lib/types"
 
 interface AppSidebarProps {
-  libraries: Library[]
+  shelves: Shelf[]
   loading: boolean
-  activeLibraryId: string | null
-  onLibrarySelect: (id: string | null) => void
-  onLibrariesChange: () => void
+  activeShelfId: string | null
+  onShelfSelect: (id: string | null) => void
+  onShelvesChange: () => void
   totalBooks: number | null
+  collectionPublic: boolean
+  onCollectionChange: () => void
   user?: { email: string; name?: string | null } | null
 }
 
-export function publicLibraryUrl(slug: string) {
-  return `${window.location.origin}/library/${slug}`
-}
-
 export function AppSidebar({
-  libraries,
+  shelves,
   loading,
-  activeLibraryId,
-  onLibrarySelect,
-  onLibrariesChange,
+  activeShelfId,
+  onShelfSelect,
+  onShelvesChange,
   totalBooks,
+  collectionPublic,
+  onCollectionChange,
   user,
 }: AppSidebarProps) {
   const router = useRouter()
   const { isMobile, setOpenMobile } = useSidebar()
 
   const [createOpen, setCreateOpen] = React.useState(false)
-  const [renameLib, setRenameLib] = React.useState<Library | null>(null)
-  const [shareLib, setShareLib] = React.useState<Library | null>(null)
-  const [deleteLib, setDeleteLib] = React.useState<Library | null>(null)
+  const [renameShelf, setRenameShelf] = React.useState<Shelf | null>(null)
+  const [shareShelf, setShareShelf] = React.useState<Shelf | null>(null)
+  const [deleteShelf, setDeleteShelf] = React.useState<Shelf | null>(null)
+  const [shareAll, setShareAll] = React.useState(false)
 
   const select = (id: string | null) => {
-    onLibrarySelect(id)
+    onShelfSelect(id)
     if (isMobile) setOpenMobile(false)
   }
 
@@ -116,23 +115,31 @@ export function AppSidebar({
         <SidebarGroup>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton
-                isActive={activeLibraryId === null}
-                onClick={() => select(null)}
-                className="h-10"
-              >
-                <BookOpen />
+              <SidebarMenuButton isActive={activeShelfId === null} onClick={() => select(null)} className="h-10 pr-14">
+                {collectionPublic ? <Globe className="text-[color:var(--success)]" /> : <BookOpen />}
                 <span className="font-medium">All my books</span>
               </SidebarMenuButton>
-              {totalBooks !== null ? <SidebarMenuBadge>{totalBooks}</SidebarMenuBadge> : null}
+              {totalBooks !== null ? <SidebarMenuBadge className="right-8">{totalBooks}</SidebarMenuBadge> : null}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <SidebarMenuAction showOnHover aria-label="Options for all my books">
+                    <MoreHorizontal />
+                  </SidebarMenuAction>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side={isMobile ? "bottom" : "right"} align="start" className="w-52">
+                  <DropdownMenuItem onClick={() => setShareAll(true)}>
+                    <Share2 /> Share all my books…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel className="text-[11px] font-semibold uppercase tracking-wider">Libraries</SidebarGroupLabel>
-          <SidebarGroupAction title="New library" onClick={() => setCreateOpen(true)}>
-            <Plus /> <span className="sr-only">New library</span>
+          <SidebarGroupLabel className="text-[11px] font-semibold uppercase tracking-wider">Shelves</SidebarGroupLabel>
+          <SidebarGroupAction title="New shelf" onClick={() => setCreateOpen(true)}>
+            <Plus /> <span className="sr-only">New shelf</span>
           </SidebarGroupAction>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -142,48 +149,48 @@ export function AppSidebar({
                       <SidebarMenuSkeleton showIcon />
                     </SidebarMenuItem>
                   ))
-                : libraries.map((lib) => (
-                    <SidebarMenuItem key={lib.id}>
+                : shelves.map((shelf) => (
+                    <SidebarMenuItem key={shelf.id}>
                       <SidebarMenuButton
-                        isActive={activeLibraryId === lib.id}
-                        onClick={() => select(lib.id)}
+                        isActive={activeShelfId === shelf.id}
+                        onClick={() => select(shelf.id)}
                         className="h-10 pr-14"
-                        tooltip={lib.name}
+                        tooltip={shelf.name}
                       >
-                        {lib.is_public ? <Globe className="text-[color:var(--success)]" /> : <LibraryIcon />}
-                        <span className="truncate font-medium">{lib.name}</span>
+                        {shelf.is_public ? <Globe className="text-[color:var(--success)]" /> : <SquareLibrary />}
+                        <span className="truncate font-medium">{shelf.name}</span>
                       </SidebarMenuButton>
-                      <SidebarMenuBadge className="right-8">{lib.book_count}</SidebarMenuBadge>
+                      <SidebarMenuBadge className="right-8">{shelf.book_count}</SidebarMenuBadge>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <SidebarMenuAction showOnHover aria-label={`Options for ${lib.name}`}>
+                          <SidebarMenuAction showOnHover aria-label={`Options for ${shelf.name}`}>
                             <MoreHorizontal />
                           </SidebarMenuAction>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent side={isMobile ? "bottom" : "right"} align="start" className="w-52">
-                          <DropdownMenuItem onClick={() => setShareLib(lib)}>
+                          <DropdownMenuItem onClick={() => setShareShelf(shelf)}>
                             <Share2 /> Share…
                           </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setRenameLib(lib)}>
+                          <DropdownMenuItem onClick={() => setRenameShelf(shelf)}>
                             <Edit3 /> Rename
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" onClick={() => setDeleteLib(lib)}>
+                          <DropdownMenuItem variant="destructive" onClick={() => setDeleteShelf(shelf)}>
                             <Trash2 /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </SidebarMenuItem>
                   ))}
-              {!loading && libraries.length === 0 ? (
+              {!loading && shelves.length === 0 ? (
                 <li className="px-2 py-3 text-xs text-muted-foreground">
-                  Group books into libraries, like &ldquo;Lent out&rdquo; or &ldquo;Sci-fi&rdquo;, and share them.
+                  Sort books onto shelves, like &ldquo;Lent out&rdquo; or &ldquo;Sci-fi&rdquo;, and share them. A book can sit on many shelves.
                 </li>
               ) : null}
               <SidebarMenuItem>
                 <SidebarMenuButton onClick={() => setCreateOpen(true)} className="h-10 text-muted-foreground">
                   <Plus />
-                  <span>New library</span>
+                  <span>New shelf</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -207,29 +214,30 @@ export function AppSidebar({
         </Button>
       </SidebarFooter>
 
-      <CreateLibraryDialog
+      <CreateShelfDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={(lib) => {
-          onLibrariesChange()
-          select(lib.id)
+        onCreated={(shelf) => {
+          onShelvesChange()
+          select(shelf.id)
         }}
       />
-      <RenameLibraryDialog library={renameLib} onClose={() => setRenameLib(null)} onSaved={onLibrariesChange} />
-      <ShareLibraryDialog
-        library={shareLib}
-        onClose={() => setShareLib(null)}
-        onChanged={(lib) => {
-          setShareLib(lib)
-          onLibrariesChange()
+      <RenameShelfDialog shelf={renameShelf} onClose={() => setRenameShelf(null)} onSaved={onShelvesChange} />
+      <ShareShelfDialog
+        shelf={shareShelf}
+        onClose={() => setShareShelf(null)}
+        onChanged={(shelf) => {
+          setShareShelf(shelf)
+          onShelvesChange()
         }}
       />
-      <DeleteLibraryDialog
-        library={deleteLib}
-        onClose={() => setDeleteLib(null)}
+      <ShareCollectionDialog open={shareAll} onClose={() => setShareAll(false)} onChanged={onCollectionChange} />
+      <DeleteShelfDialog
+        shelf={deleteShelf}
+        onClose={() => setDeleteShelf(null)}
         onDeleted={(id) => {
-          if (activeLibraryId === id) onLibrarySelect(null)
-          onLibrariesChange()
+          if (activeShelfId === id) onShelfSelect(null)
+          onShelvesChange()
         }}
       />
     </Sidebar>
@@ -237,14 +245,14 @@ export function AppSidebar({
 }
 
 // ---------------------------------------------------------------- dialogs
-function CreateLibraryDialog({
+function CreateShelfDialog({
   open,
   onOpenChange,
   onCreated,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
-  onCreated: (lib: Library) => void
+  onCreated: (shelf: Shelf) => void
 }) {
   const [name, setName] = React.useState("")
   const [isPublic, setIsPublic] = React.useState(false)
@@ -262,10 +270,10 @@ function CreateLibraryDialog({
     if (!name.trim()) return
     setBusy(true)
     try {
-      const { library } = await api.createLibrary(name.trim(), isPublic)
-      toast.success(`Created “${library.name}”`)
+      const { shelf } = await api.createShelf(name.trim(), isPublic)
+      toast.success(`Created “${shelf.name}”`)
       onOpenChange(false)
-      onCreated(library)
+      onCreated(shelf)
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -278,13 +286,15 @@ function CreateLibraryDialog({
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="grid gap-5">
           <DialogHeader>
-            <DialogTitle>New library</DialogTitle>
-            <DialogDescription>A library is a shelf for grouping books. A book can be on many shelves.</DialogDescription>
+            <DialogTitle>New shelf</DialogTitle>
+            <DialogDescription>
+              Shelves group your books. A book (or any of its copies) can be on as many shelves as you like.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
-            <Label htmlFor="lib-name">Name</Label>
+            <Label htmlFor="shelf-name">Name</Label>
             <Input
-              id="lib-name"
+              id="shelf-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Favourites"
@@ -296,13 +306,13 @@ function CreateLibraryDialog({
           <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
             <span>
               <span className="block text-sm font-medium">Public link</span>
-              <span className="block text-xs text-muted-foreground">Anyone with the link can browse this library.</span>
+              <span className="block text-xs text-muted-foreground">Anyone with the link can browse this shelf.</span>
             </span>
             <Switch checked={isPublic} onCheckedChange={setIsPublic} />
           </label>
           <DialogFooter>
             <Button type="submit" disabled={busy || !name.trim()} className="w-full sm:w-auto">
-              {busy && <Loader2 className="size-4 animate-spin" />} Create library
+              {busy && <Loader2 className="size-4 animate-spin" />} Create shelf
             </Button>
           </DialogFooter>
         </form>
@@ -311,26 +321,26 @@ function CreateLibraryDialog({
   )
 }
 
-function RenameLibraryDialog({
-  library,
+function RenameShelfDialog({
+  shelf,
   onClose,
   onSaved,
 }: {
-  library: Library | null
+  shelf: Shelf | null
   onClose: () => void
   onSaved: () => void
 }) {
   const [name, setName] = React.useState("")
   const [busy, setBusy] = React.useState(false)
-  React.useEffect(() => setName(library?.name ?? ""), [library])
+  React.useEffect(() => setName(shelf?.name ?? ""), [shelf])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!library || !name.trim()) return
+    if (!shelf || !name.trim()) return
     setBusy(true)
     try {
-      await api.updateLibrary(library.id, { name: name.trim() })
-      toast.success("Library renamed")
+      await api.updateShelf(shelf.id, { name: name.trim() })
+      toast.success("Shelf renamed")
       onSaved()
       onClose()
     } catch (err) {
@@ -341,11 +351,11 @@ function RenameLibraryDialog({
   }
 
   return (
-    <Dialog open={!!library} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!shelf} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="grid gap-5">
           <DialogHeader>
-            <DialogTitle>Rename library</DialogTitle>
+            <DialogTitle>Rename shelf</DialogTitle>
             <DialogDescription>Shared links keep working after a rename.</DialogDescription>
           </DialogHeader>
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus required />
@@ -353,7 +363,7 @@ function RenameLibraryDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim() || name.trim() === library?.name}>
+            <Button type="submit" disabled={busy || !name.trim() || name.trim() === shelf?.name}>
               {busy && <Loader2 className="size-4 animate-spin" />} Save
             </Button>
           </DialogFooter>
@@ -363,136 +373,12 @@ function RenameLibraryDialog({
   )
 }
 
-export function ShareLibraryDialog({
-  library,
-  onClose,
-  onChanged,
-}: {
-  library: Library | null
-  onClose: () => void
-  onChanged: (lib: Library) => void
-}) {
-  const [busy, setBusy] = React.useState<"toggle" | "regen" | null>(null)
-  const url = library ? publicLibraryUrl(library.slug) : ""
-
-  const toggle = async (value: boolean) => {
-    if (!library) return
-    setBusy("toggle")
-    try {
-      const { library: updated } = await api.updateLibrary(library.id, { is_public: value })
-      onChanged(updated)
-      toast.success(value ? "Library is now public" : "Library is now private")
-    } catch (err) {
-      toast.error(errorMessage(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const regenerate = async () => {
-    if (!library) return
-    setBusy("regen")
-    try {
-      const { library: updated } = await api.regenerateLink(library.id)
-      onChanged(updated)
-      toast.success("New link created. The old link no longer works.")
-    } catch (err) {
-      toast.error(errorMessage(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url)
-      toast.success("Link copied")
-    } catch {
-      toast.error("Could not copy. Select the link and copy it manually.")
-    }
-  }
-
-  const share = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: library?.name, url })
-      } catch {}
-    } else copy()
-  }
-
-  return (
-    <Dialog open={!!library} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Share “{library?.name}”</DialogTitle>
-          <DialogDescription>
-            Visitors see covers, titles, authors, descriptions and genres. Your ratings, notes, tags and reading status stay private.
-          </DialogDescription>
-        </DialogHeader>
-
-        <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
-          <span className="flex items-center gap-3">
-            {library?.is_public ? (
-              <Globe className="size-5 text-[color:var(--success)]" />
-            ) : (
-              <Lock className="size-5 text-muted-foreground" />
-            )}
-            <span>
-              <span className="block text-sm font-medium">{library?.is_public ? "Public" : "Private"}</span>
-              <span className="block text-xs text-muted-foreground">
-                {library?.is_public ? "Anyone with the link can view" : "Only you can see this library"}
-              </span>
-            </span>
-          </span>
-          <Switch checked={!!library?.is_public} disabled={busy !== null} onCheckedChange={toggle} />
-        </label>
-
-        {library?.is_public ? (
-          <div className="grid gap-3">
-            <div className="flex gap-2">
-              <Input readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
-              <Button variant="secondary" size="icon" onClick={copy} aria-label="Copy link">
-                <Copy className="size-4" />
-              </Button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={share}>
-                <Share2 className="size-4" /> Share
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <a href={url} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="size-4" /> Open
-                </a>
-              </Button>
-              <Button variant="ghost" size="sm" onClick={regenerate} disabled={busy !== null} className="sm:ml-auto">
-                {busy === "regen" ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-                New link
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Creating a new link stops the old one from working, in case it was shared too widely.
-            </p>
-          </div>
-        ) : (
-          <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
-            Turn on the public link to get a URL you can share.
-          </p>
-        )}
-
-        <DialogFooter>
-          <Button onClick={onClose}>Done</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function DeleteLibraryDialog({
-  library,
+function DeleteShelfDialog({
+  shelf,
   onClose,
   onDeleted,
 }: {
-  library: Library | null
+  shelf: Shelf | null
   onClose: () => void
   onDeleted: (id: string) => void
 }) {
@@ -500,19 +386,19 @@ function DeleteLibraryDialog({
   const [busy, setBusy] = React.useState(false)
 
   React.useEffect(() => {
-    if (!library) return
+    if (!shelf) return
     setCountdown(3)
     const t = setInterval(() => setCountdown((c) => (c <= 1 ? (clearInterval(t), 0) : c - 1)), 1000)
     return () => clearInterval(t)
-  }, [library])
+  }, [shelf])
 
   const confirm = async () => {
-    if (!library) return
+    if (!shelf) return
     setBusy(true)
     try {
-      await api.deleteLibrary(library.id)
-      toast.success(`Deleted “${library.name}”`)
-      onDeleted(library.id)
+      await api.deleteShelf(shelf.id)
+      toast.success(`Deleted “${shelf.name}”`)
+      onDeleted(shelf.id)
       onClose()
     } catch (err) {
       toast.error(errorMessage(err))
@@ -522,20 +408,20 @@ function DeleteLibraryDialog({
   }
 
   return (
-    <AlertDialog open={!!library} onOpenChange={(o) => !o && onClose()}>
+    <AlertDialog open={!!shelf} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete “{library?.name}”?</AlertDialogTitle>
+          <AlertDialogTitle>Delete “{shelf?.name}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            The library and its public link will be removed. The {library?.book_count ?? 0} book
-            {library?.book_count === 1 ? "" : "s"} in it stay in <strong>All my books</strong>.
+            The shelf and its public link will be removed. The {shelf?.book_count ?? 0} book
+            {shelf?.book_count === 1 ? "" : "s"} on it stay in <strong>All my books</strong>.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <Button variant="destructive" onClick={confirm} disabled={countdown > 0 || busy}>
             {busy && <Loader2 className="size-4 animate-spin" />}
-            {countdown > 0 ? `Delete (${countdown})` : "Delete library"}
+            {countdown > 0 ? `Delete (${countdown})` : "Delete shelf"}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -1,14 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { Sparkles } from "lucide-react"
+import { Globe, Sparkles } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { StarRating } from "@/components/star-rating"
 import { StatusPicker } from "@/components/status"
 import { TagInput } from "@/components/tag-input"
 import { PREDEFINED_GENRES, PREDEFINED_TAGS, mergeSuggestions } from "@/lib/constants"
-import type { Library, UserFields } from "@/lib/types"
+import type { Shelf, UserFields } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export function UserFieldsForm({
@@ -96,40 +96,49 @@ export function UserFieldsForm({
   )
 }
 
-export function LibraryPicker({
-  libraries,
+/** Toggle pills for choosing shelves. */
+export function ShelfPicker({
+  shelves,
   value,
   onChange,
+  label = "Put on shelves",
+  hint,
   disabledIds = [],
 }: {
-  libraries: Library[]
+  shelves: Shelf[]
   value: string[]
   onChange: (v: string[]) => void
+  label?: string
+  hint?: string
   disabledIds?: string[]
 }) {
-  if (!libraries.length) return null
+  if (!shelves.length) return null
   return (
     <div className="grid gap-2">
-      <Label>Also add to libraries</Label>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <Label>{label}</Label>
+        {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
+      </div>
       <div className="flex flex-wrap gap-2">
-        {libraries.map((lib) => {
-          const disabled = disabledIds.includes(lib.id)
-          const active = disabled || value.includes(lib.id)
+        {shelves.map((shelf) => {
+          const disabled = disabledIds.includes(shelf.id)
+          const active = disabled || value.includes(shelf.id)
           return (
             <button
-              key={lib.id}
+              key={shelf.id}
               type="button"
               disabled={disabled}
               aria-pressed={active}
-              onClick={() => onChange(active ? value.filter((v) => v !== lib.id) : [...value, lib.id])}
+              onClick={() => onChange(active ? value.filter((v) => v !== shelf.id) : [...value, shelf.id])}
               className={cn(
-                "max-w-full truncate rounded-full border px-3 py-1.5 text-sm transition",
+                "inline-flex max-w-full items-center gap-1 truncate rounded-full border px-3 py-1.5 text-sm transition",
                 active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted",
                 disabled && "cursor-default opacity-60",
               )}
             >
               {active ? "✓ " : ""}
-              {lib.name}
+              {shelf.is_public ? <Globe className="size-3 shrink-0 opacity-70" aria-label="public" /> : null}
+              <span className="truncate">{shelf.name}</span>
             </button>
           )
         })}

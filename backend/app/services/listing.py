@@ -1,6 +1,6 @@
 """Shared, page-based listing pipeline for user books.
 
-All listings (my books, a library, a public library) start from a set of
+All listings (my books, a shelf, a public shelf or collection) start from a set of
 ``user_books`` documents, join the catalog ``books`` record, apply the user's
 personal overrides on top, then sort and paginate in a single ``$facet``.
 """
@@ -123,6 +123,8 @@ PRIVATE_PROJECTION: Dict[str, Any] = {
     "added_at": 1,
     "overrides": 1,
     "has_overrides": 1,
+    "copies": 1,
+    "copies_here": 1,
     **{f"book.{f}": 1 for f in BOOK_FIELDS},
     "book._id": 1,
     "book.owner_user_id": 1,
@@ -131,9 +133,22 @@ PRIVATE_PROJECTION: Dict[str, Any] = {
 PUBLIC_PROJECTION: Dict[str, Any] = {
     "_id": 0,
     "genres": 1,
+    "copies_here": 1,
+    "copy_count": {"$max": [1, {"$size": {"$ifNull": ["$copies", []]}}]},
     **{f"book.{f}": 1 for f in ["title", "subtitle", "authors", "publisher", "published_year", "description",
                                 "categories", "cover_url", "isbn_13"]},
 }
+
+
+def serialize_copy(c: Dict[str, Any], index: int) -> Dict[str, Any]:
+    return {
+        "id": str(c["_id"]),
+        "number": index + 1,
+        "label": c.get("label"),
+        "condition": c.get("condition"),
+        "notes": c.get("notes"),
+        "added_at": c.get("added_at"),
+    }
 
 
 def serialize_private(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -159,6 +174,10 @@ def serialize_private(doc: Dict[str, Any]) -> Dict[str, Any]:
         "added_at": doc.get("added_at"),
         "has_overrides": bool(doc.get("has_overrides")),
         "overrides": doc.get("overrides") or {},
+        "copies": [serialize_copy(c, i) for i, c in enumerate(doc.get("copies") or [])],
+        "copy_count": max(1, len(doc.get("copies") or [])),
+        # only in shelf listings: how many of the copies are on that shelf
+        "copies_here": doc.get("copies_here"),
     }
 
 
@@ -175,6 +194,8 @@ def serialize_public(doc: Dict[str, Any]) -> Dict[str, Any]:
         "cover_url": book.get("cover_url"),
         "isbn_13": book.get("isbn_13"),
         "genres": doc.get("genres") or [],
+        # on a shelf: copies on that shelf; on the whole collection: all copies
+        "copies": doc.get("copies_here") or doc.get("copy_count") or 1,
     }
 
 

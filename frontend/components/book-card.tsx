@@ -1,6 +1,6 @@
 "use client"
 
-import { Lock, PenLine } from "lucide-react"
+import { Copy, Lock, PenLine } from "lucide-react"
 import { BookCover } from "@/components/book-cover"
 import { StarRating } from "@/components/star-rating"
 import { StatusBadge } from "@/components/status"
@@ -13,10 +13,21 @@ export type ApiBook = UserBook
 interface BookCardProps {
   data: UserBook
   onOpen: (book: UserBook) => void
+  /** On a shelf page: show how many of the copies are on this shelf. */
+  inShelf?: boolean
 }
 
-export function BookCard({ data, onOpen }: BookCardProps) {
+export function BookCard({ data, onOpen, inShelf = false }: BookCardProps) {
   const { book } = data
+  const copies = data.copy_count ?? 1
+  const here = data.copies_here ?? null
+  const copyBadge =
+    inShelf && here && copies > 1
+      ? `${here} of ${copies} copies here`
+      : copies > 1
+        ? `${copies} copies`
+        : null
+
   return (
     <button
       type="button"
@@ -39,6 +50,14 @@ export function BookCard({ data, onOpen }: BookCardProps) {
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <StatusBadge status={data.read_status} />
           {data.rating ? <StarRating value={data.rating} size="sm" showValue /> : null}
+          {copyBadge ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+              title="You own more than one copy of this book"
+            >
+              <Copy className="size-3" /> {copyBadge}
+            </span>
+          ) : null}
         </div>
         <div className="mt-auto flex flex-wrap items-center gap-1 pt-2">
           {data.genres.slice(0, 2).map((g) => (
@@ -50,11 +69,11 @@ export function BookCard({ data, onOpen }: BookCardProps) {
             <span className="text-[11px] text-muted-foreground">+{data.genres.length - 2}</span>
           ) : null}
           {book.is_private ? (
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="Added manually, only visible to you">
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="Entered by you, only visible to you">
               <Lock className="size-3" /> Private
             </span>
           ) : data.has_overrides ? (
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="You edited this book's details">
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground" title="You edited this book's details (only you see the edits)">
               <PenLine className="size-3" /> Edited
             </span>
           ) : null}

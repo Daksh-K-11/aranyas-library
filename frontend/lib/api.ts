@@ -2,12 +2,14 @@ import { clearToken, getToken } from "@/lib/auth"
 import type {
   Book,
   BookOverrides,
-  Library,
-  LibraryPage,
+  CollectionLink,
+  CopyFields,
   ListParams,
   Paginated,
-  PublicLibraryPage,
+  PublicPage,
   SearchCandidate,
+  Shelf,
+  ShelfPage,
   UserBook,
   UserFields,
 } from "@/lib/types"
@@ -119,7 +121,21 @@ export function errorMessage(e: unknown): string {
   return "Something went wrong"
 }
 
-type AddResult = { created: boolean; item: UserBook; message: string; added_to_libraries: number }
+/** Public page URLs (frontend routes). */
+export function publicShelfUrl(slug: string) {
+  return `${window.location.origin}/shelf/${slug}`
+}
+export function publicCollectionUrl(slug: string) {
+  return `${window.location.origin}/collection/${slug}`
+}
+
+export type AddResult = {
+  created: boolean
+  copy_added: boolean
+  added_to_shelves: number
+  item: UserBook
+  message: string
+}
 type UpdateBody = Partial<UserFields> & {
   overrides?: { [K in keyof BookOverrides]?: BookOverrides[K] | null }
   reset_overrides?: boolean
@@ -160,20 +176,31 @@ export const api = {
     }),
   me: () => apiFetch<{ id: string; email: string; name?: string | null }>("/auth/me"),
 
+  // ---------------------------------------------------------------- books
   listBooks: (p: ListParams, signal?: AbortSignal) =>
     apiFetch<Paginated<UserBook>>("/books", { query: listQuery(p), signal }),
-  listLibraryBooks: (libraryId: string, p: ListParams, signal?: AbortSignal) =>
-    apiFetch<LibraryPage>(`/librarybooks/${libraryId}`, { query: listQuery(p), signal }),
   facets: () => apiFetch<{ genres: string[]; tags: string[] }>("/books/facets"),
   getBook: (userBookId: string) => apiFetch<UserBook>(`/books/${userBookId}`),
 
   lookupIsbn: (isbn: string) => apiFetch<Book>("/isbn", { query: { isbn } }),
   searchBooks: (q: string) => apiFetch<{ items: SearchCandidate[] }>("/isbn/search", { query: { q } }),
 
-  addBook: (bookId: string, fields: UserFields, libraryIds: string[]) =>
+  /** Add a catalogue book. If it's already owned, `addCopy` adds another physical copy. */
+  addBook: (
+    bookId: string,
+    fields: UserFields,
+    shelfIds: string[],
+    opts: { addCopy?: boolean; copy?: CopyFields } = {},
+  ) =>
     apiFetch<AddResult>("/books", {
       method: "POST",
-      body: { book_id: bookId, ...fields, library_ids: libraryIds },
+      body: {
+        book_id: bookId,
+        ...fields,
+        shelf_ids: shelfIds,
+        add_copy: !!opts.addCopy,
+        copy_info: opts.copy ?? null,
+      },
     }),
   addManualBook: (data: Record<string, unknown>, cover?: Blob | null) => {
     const fd = new FormData()
@@ -190,25 +217,44 @@ export const api = {
     return apiFetch<{ cover_url: string }>("/covers", { method: "POST", body: fd })
   },
 
-  libraries: () => apiFetch<Library[]>("/library"),
-  createLibrary: (name: string, is_public: boolean) =>
-    apiFetch<{ library: Library }>("/library", { method: "POST", body: { name, is_public } }),
-  updateLibrary: (id: string, body: { name?: string; is_public?: boolean }) =>
-    apiFetch<{ library: Library }>(`/library/${id}`, { method: "PATCH", body }),
-  regenerateLink: (id: string) => apiFetch<{ library: Library }>(`/library/${id}/regenerate-link`, { method: "POST" }),
-  deleteLibrary: (id: string) => apiFetch(`/library/${id}`, { method: "DELETE" }),
-  missingLibraries: (userBookId: string) =>
-    apiFetch<{ libraries: { id: string; name: string }[]; member_of: { id: string; name: string }[] }>(
-      "/librarybooks/missing-libraries",
-      { query: { user_book_id: userBookId } },
-    ),
-  addToLibrary: (libraryId: string, ids: string[]) =>
-    apiFetch(`/librarybooks/${libraryId}`, { method: "POST", body: { user_book_ids: ids } }),
-  removeFromLibrary: (libraryId: string, ids: string[]) =>
-    apiFetch(`/librarybooks/${libraryId}`, { method: "DELETE", body: { user_book_ids: ids } }),
+  // ---------------------------------------------------------------- copies
+  addCopy: (userBookId: string, body: CopyFields & { shelf_ids?: string[] }) =>
+    apiFetch<UserBook>(`/books/${userBookId}/copies`, { method: "POST", body }),
+  editCopy: (userBookId: string, copyId: string, body: CopyFields) =>
+    apiFetch<UserBook>(`/books/${userBookId}/copies/${copyId}`, { method: "PATCH", body }),
+  setCopyShelves: (userBookId: string, copyId: string, shelfIds: string[]) =>
+    apiFetch<UserBook>(`/books/${userBookId}/copies/${copyId}/shelves`, {
+      method: "PUT",
+      body: { shelf_ids: shelfIds },
+    }),
+  deleteCopy: (userBookId: string, copyId: string) =>
+    apiFetch<UserBook>(`/books/${userBookId}/copies/${copyId}`, { method: "DELETE" }),
 
-  publicLibrary: (slug: string, p: ListParams, signal?: AbortSignal) =>
-    apiFetch<PublicLibraryPage>(`/public/library/${encodeURIComponent(slug)}`, {
+  // --------------------------------------------------------------- shelves
+  shelves: () => apiFetch<Shelf[]>("/shelves"),
+  createShelf: (name: string, is_public: boolean) =>
+    apiFetch<{ shelf: Shelf }>("/shelves", { method: "POST", body: { name, is_public } }),
+  updateShelf: (id: string, body: { name?: string; is_public?: boolean }) =>
+    apiFetch<{ shelf: Shelf }>(`/shelves/${id}`, { method: "PATCH", body }),
+  regenerateShelfLink: (id: string) => apiFetch<{ shelf: Shelf }>(`/shelves/${id}/regenerate-link`, { method: "POST" }),
+  deleteShelf: (id: string) => apiFetch(`/shelves/${id}`, { method: "DELETE" }),
+  listShelfBooks: (shelfId: string, p: ListParams, signal?: AbortSignal) =>
+    apiFetch<ShelfPage>(`/shelves/${shelfId}/books`, { query: listQuery(p), signal }),
+  /** Take every copy of these books off the shelf. */
+  removeFromShelf: (shelfId: string, userBookIds: string[]) =>
+    apiFetch(`/shelves/${shelfId}/books`, { method: "DELETE", body: { user_book_ids: userBookIds } }),
+
+  // ------------------------------------------- public link for all books
+  collection: () => apiFetch<CollectionLink>("/collection"),
+  updateCollection: (is_public: boolean) =>
+    apiFetch<CollectionLink>("/collection", { method: "PATCH", body: { is_public } }),
+  regenerateCollectionLink: () => apiFetch<CollectionLink>("/collection/regenerate-link", { method: "POST" }),
+
+  // ---------------------------------------------------------------- public
+  publicShelf: (slug: string, p: ListParams, signal?: AbortSignal) =>
+    apiFetch<PublicPage>(`/public/shelf/${encodeURIComponent(slug)}`, { query: listQuery(p), auth: false, signal }),
+  publicCollection: (slug: string, p: ListParams, signal?: AbortSignal) =>
+    apiFetch<PublicPage>(`/public/collection/${encodeURIComponent(slug)}`, {
       query: listQuery(p),
       auth: false,
       signal,

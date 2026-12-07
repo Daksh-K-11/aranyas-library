@@ -18,8 +18,11 @@ const nextConfig = {
     ]
   },
   async redirects() {
-    // Old share links pointed at /public/library/<slug>
-    return [{ source: "/public/library/:slug", destination: "/library/:slug", permanent: true }]
+    // Shared links from before "libraries" were renamed "shelves" keep working.
+    return [
+      { source: "/public/library/:slug", destination: "/shelf/:slug", permanent: true },
+      { source: "/library/:slug", destination: "/shelf/:slug", permanent: true },
+    ]
   },
 }
 

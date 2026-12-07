@@ -15,7 +15,7 @@ const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfa
 
 export const metadata: Metadata = {
   title: { default: "Athenaeum · Personal Library", template: "%s · Athenaeum" },
-  description: "Catalogue your books, organise them into libraries and share them with a link.",
+  description: "Catalogue your books, organise them onto shelves and share them with a link.",
   icons: {
     icon: [
       { url: "/icon-light-32x32.png", media: "(prefers-color-scheme: light)" },

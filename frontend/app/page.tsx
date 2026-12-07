@@ -6,7 +6,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 const FEATURES = [
   { icon: ScanLine, text: "Scan a barcode or type an ISBN. We search several free catalogues at once." },
   { icon: BookMarked, text: "Can't find it? Add it by hand, with a cover photo and text read from the blurb." },
-  { icon: Share2, text: "Group books into libraries and share any of them with a public link." },
+  { icon: Share2, text: "Sort books onto shelves, track every copy you own, and share a shelf or your whole collection with a public link." },
 ]
 
 export default function LoginPage() {

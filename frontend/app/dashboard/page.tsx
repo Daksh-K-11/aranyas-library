@@ -4,11 +4,12 @@ import * as React from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { BookOpen, Globe, Loader2, Plus, Search, Share2, SlidersHorizontal, X } from "lucide-react"
 import { toast } from "sonner"
-import { AppSidebar, ShareLibraryDialog } from "@/components/app-sidebar"
+import { AppSidebar } from "@/components/app-sidebar"
 import { AddBookModal } from "@/components/add-book/add-book-modal"
 import { BookCard, BookCardSkeleton } from "@/components/book-card"
 import { BookDetailView } from "@/components/book-detail-view"
 import { PaginationBar } from "@/components/pagination-bar"
+import { ShareCollectionDialog, ShareShelfDialog } from "@/components/share-dialog"
 import { STATUS_META } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,13 +20,13 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { useDebounce } from "@/hooks/use-debounce"
 import { api, errorMessage } from "@/lib/api"
 import { getToken } from "@/lib/auth"
-import type { Library, ReadStatus, UserBook } from "@/lib/types"
+import type { ReadStatus, Shelf, UserBook } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 24
 
-const SORTS: { value: string; label: string; order: "asc" | "desc"; libraryOnly?: boolean }[] = [
-  { value: "added_at:desc", label: "Recently added to library", order: "desc", libraryOnly: true },
+const SORTS: { value: string; label: string; order: "asc" | "desc"; shelfOnly?: boolean }[] = [
+  { value: "added_at:desc", label: "Recently added to shelf", order: "desc", shelfOnly: true },
   { value: "updated_at:desc", label: "Recently updated", order: "desc" },
   { value: "created_at:desc", label: "Newest first", order: "desc" },
   { value: "created_at:asc", label: "Oldest first", order: "asc" },
@@ -41,15 +42,15 @@ function DashboardContent() {
   const pathname = usePathname()
   const params = useSearchParams()
 
-  // ---- URL state
-  const activeLibraryId = params.get("lib")
+  // ---- URL state ("lib" is the old name of "shelf", kept for bookmarked URLs)
+  const activeShelfId = params.get("shelf") ?? params.get("lib")
   const page = Math.max(1, Number(params.get("page")) || 1)
   const genre = params.get("genre") ?? ""
   const status = (params.get("status") ?? "") as ReadStatus | ""
   const minRating = Number(params.get("rating")) || 0
-  const defaultSort = activeLibraryId ? "added_at:desc" : "updated_at:desc"
+  const defaultSort = activeShelfId ? "added_at:desc" : "updated_at:desc"
   const sortParam = params.get("sort") ?? defaultSort
-  const sortValue = SORTS.some((s) => s.value === sortParam && (!s.libraryOnly || activeLibraryId)) ? sortParam : defaultSort
+  const sortValue = SORTS.some((s) => s.value === sortParam && (!s.shelfOnly || activeShelfId)) ? sortParam : defaultSort
   const [sort, order] = sortValue.split(":") as [string, "asc" | "desc"]
 
   const setParams = React.useCallback(
@@ -83,8 +84,9 @@ function DashboardContent() {
 
   // ---- data
   const [user, setUser] = React.useState<{ email: string; name?: string | null } | null>(null)
-  const [libraries, setLibraries] = React.useState<Library[]>([])
-  const [librariesLoading, setLibrariesLoading] = React.useState(true)
+  const [shelves, setShelves] = React.useState<Shelf[]>([])
+  const [shelvesLoading, setShelvesLoading] = React.useState(true)
+  const [collectionPublic, setCollectionPublic] = React.useState(false)
   const [facets, setFacets] = React.useState<{ genres: string[]; tags: string[] }>({ genres: [], tags: [] })
   const [books, setBooks] = React.useState<UserBook[]>([])
   const [total, setTotal] = React.useState(0)
@@ -96,17 +98,25 @@ function DashboardContent() {
 
   const [selected, setSelected] = React.useState<UserBook | null>(null)
   const [addOpen, setAddOpen] = React.useState(false)
-  const [shareLib, setShareLib] = React.useState<Library | null>(null)
+  const [shareShelf, setShareShelf] = React.useState<Shelf | null>(null)
+  const [shareAll, setShareAll] = React.useState(false)
   const [mobileSearch, setMobileSearch] = React.useState(false)
 
-  const loadLibraries = React.useCallback(async () => {
+  const loadShelves = React.useCallback(async () => {
     try {
-      setLibraries(await api.libraries())
+      setShelves(await api.shelves())
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
-      setLibrariesLoading(false)
+      setShelvesLoading(false)
     }
+  }, [])
+
+  const loadCollection = React.useCallback(() => {
+    api
+      .collection()
+      .then((c) => setCollectionPublic(c.is_public))
+      .catch(() => {})
   }, [])
 
   const loadFacets = React.useCallback(() => {
@@ -116,9 +126,10 @@ function DashboardContent() {
   React.useEffect(() => {
     if (!ready) return
     api.me().then(setUser).catch(() => {})
-    loadLibraries()
+    loadShelves()
     loadFacets()
-  }, [ready, loadLibraries, loadFacets])
+    loadCollection()
+  }, [ready, loadShelves, loadFacets, loadCollection])
 
   React.useEffect(() => {
     if (!ready) return
@@ -135,22 +146,20 @@ function DashboardContent() {
       sort,
       order,
     } as const
-    const req = activeLibraryId
-      ? api.listLibraryBooks(activeLibraryId, query, ctrl.signal)
-      : api.listBooks(query, ctrl.signal)
+    const req = activeShelfId ? api.listShelfBooks(activeShelfId, query, ctrl.signal) : api.listBooks(query, ctrl.signal)
     req
       .then((res) => {
         setBooks(res.items)
         setTotal(res.total)
         setTotalPages(res.total_pages)
-        if (!activeLibraryId && !q && !genre && !status && !minRating) setAllCount(res.total)
+        if (!activeShelfId && !q && !genre && !status && !minRating) setAllCount(res.total)
         if (res.total_pages && page > res.total_pages) setParams({ page: res.total_pages }, false)
       })
       .catch((e) => {
         if ((e as Error)?.name === "AbortError") return
-        if ((e as { status?: number }).status === 404 && activeLibraryId) {
-          toast.error("That library no longer exists")
-          setParams({ lib: null })
+        if ((e as { status?: number }).status === 404 && activeShelfId) {
+          toast.error("That shelf no longer exists")
+          setParams({ shelf: null, lib: null })
           return
         }
         setLoadError(errorMessage(e))
@@ -159,7 +168,7 @@ function DashboardContent() {
         if (!ctrl.signal.aborted) setLoading(false)
       })
     return () => ctrl.abort()
-  }, [ready, activeLibraryId, q, genre, status, minRating, page, sort, order, reloadKey, setParams])
+  }, [ready, activeShelfId, q, genre, status, minRating, page, sort, order, reloadKey, setParams])
 
   React.useEffect(() => {
     if (!ready || allCount !== null) return
@@ -169,11 +178,11 @@ function DashboardContent() {
   const refreshAll = () => {
     setReloadKey((k) => k + 1)
     setAllCount(null)
-    loadLibraries()
+    loadShelves()
     loadFacets()
   }
 
-  const activeLibrary = libraries.find((l) => l.id === activeLibraryId) ?? null
+  const activeShelf = shelves.find((s) => s.id === activeShelfId) ?? null
   const filterCount = (genre ? 1 : 0) + (status ? 1 : 0) + (minRating ? 1 : 0)
   const hasQuery = !!(q || filterCount)
 
@@ -188,19 +197,23 @@ function DashboardContent() {
 
   if (!ready) return null
 
+  const isPublicView = activeShelf ? activeShelf.is_public : !activeShelfId && collectionPublic
+
   return (
     <SidebarProvider>
       <AppSidebar
-        libraries={libraries}
-        loading={librariesLoading}
-        activeLibraryId={activeLibraryId}
-        onLibrarySelect={(id) => {
+        shelves={shelves}
+        loading={shelvesLoading}
+        activeShelfId={activeShelfId}
+        onShelfSelect={(id) => {
           setSearch("")
-          const qs = id ? `?lib=${id}` : ""
+          const qs = id ? `?shelf=${id}` : ""
           router.replace(`${pathname}${qs}`, { scroll: false })
         }}
-        onLibrariesChange={loadLibraries}
+        onShelvesChange={loadShelves}
         totalBooks={allCount}
+        collectionPublic={collectionPublic}
+        onCollectionChange={loadCollection}
         user={user}
       />
       <SidebarInset className="min-w-0">
@@ -208,18 +221,18 @@ function DashboardContent() {
           <SidebarTrigger className="-ml-1 shrink-0" />
           <div className={cn("flex min-w-0 items-center gap-2", mobileSearch && "hidden sm:flex")}>
             <h1 className="truncate font-serif text-lg font-semibold sm:text-xl">
-              {activeLibraryId ? activeLibrary?.name ?? "Library" : "All my books"}
+              {activeShelfId ? activeShelf?.name ?? "Shelf" : "All my books"}
             </h1>
-            {activeLibrary ? (
+            {activeShelf || !activeShelfId ? (
               <Button
                 variant="ghost"
                 size="icon"
                 className="size-8 shrink-0 rounded-full"
-                onClick={() => setShareLib(activeLibrary)}
-                aria-label="Share library"
-                title={activeLibrary.is_public ? "Public. Click to share." : "Private. Click to share."}
+                onClick={() => (activeShelf ? setShareShelf(activeShelf) : setShareAll(true))}
+                aria-label={activeShelf ? "Share shelf" : "Share all my books"}
+                title={isPublicView ? "Public. Click to share." : "Private. Click to share."}
               >
-                {activeLibrary.is_public ? <Globe className="size-4 text-[color:var(--success)]" /> : <Share2 className="size-4" />}
+                {isPublicView ? <Globe className="size-4 text-[color:var(--success)]" /> : <Share2 className="size-4" />}
               </Button>
             ) : null}
           </div>
@@ -264,7 +277,7 @@ function DashboardContent() {
               status={status}
               minRating={minRating}
               sortValue={sortValue}
-              inLibrary={!!activeLibraryId}
+              inShelf={!!activeShelfId}
               count={filterCount}
               onChange={setParams}
             />
@@ -346,7 +359,7 @@ function DashboardContent() {
                     </span>
                   </SelectTrigger>
                   <SelectContent className="max-h-80 z-[100]">
-                    {SORTS.filter((s) => !s.libraryOnly || !!activeLibraryId).map((s) => (
+                    {SORTS.filter((s) => !s.shelfOnly || !!activeShelfId).map((s) => (
                       <SelectItem key={s.value} value={s.value}>
                         {s.label}
                       </SelectItem>
@@ -435,7 +448,7 @@ function DashboardContent() {
                 aria-busy={loading}
               >
                 {books.map((b) => (
-                  <BookCard key={b.user_book_id} data={b} onOpen={setSelected} />
+                  <BookCard key={b.user_book_id} data={b} onOpen={setSelected} inShelf={!!activeShelfId} />
                 ))}
               </div>
               <PaginationBar
@@ -458,15 +471,15 @@ function DashboardContent() {
             />
           ) : (
             <EmptyState
-              title={activeLibraryId ? "This library is empty" : "Your library is waiting"}
+              title={activeShelfId ? "This shelf is empty" : "Your library is waiting"}
               text={
-                activeLibraryId
-                  ? "Add a new book here, or open any book in All my books and add it to this library."
+                activeShelfId
+                  ? "Add a new book here, or open any book in All my books and put it on this shelf."
                   : "Scan a barcode, type an ISBN or add a book by hand to start your collection."
               }
               action={
                 <Button onClick={() => setAddOpen(true)} className="rounded-full px-6">
-                  <Plus className="size-4" /> Add your first book
+                  <Plus className="size-4" /> {activeShelfId ? "Add a book" : "Add your first book"}
                 </Button>
               }
             />
@@ -482,8 +495,8 @@ function DashboardContent() {
       <AddBookModal
         open={addOpen}
         onOpenChange={setAddOpen}
-        libraries={libraries}
-        activeLibraryId={activeLibraryId}
+        shelves={shelves}
+        activeShelfId={activeShelfId}
         facets={facets}
         onAdded={refreshAll}
       />
@@ -492,13 +505,13 @@ function DashboardContent() {
         <BookDetailView
           book={selected}
           onClose={() => setSelected(null)}
-          libraryId={activeLibraryId}
-          libraries={libraries}
+          shelfId={activeShelfId}
+          shelves={shelves}
           facets={facets}
           onChanged={(updated) => {
             setSelected(updated)
-            setBooks((prev) => prev.map((b) => (b.user_book_id === updated.user_book_id ? { ...b, ...updated } : b)))
-            loadLibraries()
+            setBooks((prev) => prev.map((b) => (b.user_book_id === updated.user_book_id ? { ...b, ...updated, copies_here: b.copies_here } : b)))
+            loadShelves()
             loadFacets()
           }}
           onRemoved={() => {
@@ -508,13 +521,18 @@ function DashboardContent() {
         />
       ) : null}
 
-      <ShareLibraryDialog
-        library={shareLib}
-        onClose={() => setShareLib(null)}
-        onChanged={(lib) => {
-          setShareLib(lib)
-          loadLibraries()
+      <ShareShelfDialog
+        shelf={shareShelf}
+        onClose={() => setShareShelf(null)}
+        onChanged={(shelf) => {
+          setShareShelf(shelf)
+          loadShelves()
         }}
+      />
+      <ShareCollectionDialog
+        open={shareAll}
+        onClose={() => setShareAll(false)}
+        onChanged={(c) => setCollectionPublic(c.is_public)}
       />
     </SidebarProvider>
   )
@@ -526,7 +544,7 @@ function FilterPopover({
   status,
   minRating,
   sortValue,
-  inLibrary,
+  inShelf,
   count,
   onChange,
 }: {
@@ -535,7 +553,7 @@ function FilterPopover({
   status: string
   minRating: number
   sortValue: string
-  inLibrary: boolean
+  inShelf: boolean
   count: number
   onChange: (p: Record<string, string | number | null>) => void
 }) {
@@ -568,7 +586,7 @@ function FilterPopover({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {SORTS.filter((s) => !s.libraryOnly || inLibrary).map((s) => (
+              {SORTS.filter((s) => !s.shelfOnly || inShelf).map((s) => (
                 <SelectItem key={s.value} value={s.value}>
                   {s.label}
                 </SelectItem>

@@ -174,19 +174,22 @@ async def main():
         r = await c.post("/covers", files={"file": ("x.jpg", b"not an image", "image/jpeg")}, headers=A)
         check("non-image upload rejected", r.status_code == 400)
 
-        print("shared catalog + overrides")
+        print("hand-entered data stays local + overrides")
+        check("manual book with isbn is private", shared_item["book"]["is_private"], str(shared_item["book"]))
         r = await c.get("/isbn", params={"isbn": manual_isbn}, headers=B)
-        check("B finds user-submitted isbn", r.status_code == 200 and r.json()["title"] == "Smoke Manual Book", r.text[:200])
-        r = await c.post("/books", json={"book_id": r.json()["id"]}, headers=B)
+        check("B does not see A's hand-entered isbn", r.status_code == 404, r.text[:200])
+        r = await c.get("/isbn", params={"isbn": manual_isbn}, headers=A)
+        check("A's lookup finds their own entry", r.status_code == 200 and r.json()["user_book_id"] == shared_item["user_book_id"], r.text[:200])
+        r = await c.post("/books", json={"book_id": book_2states["id"]}, headers=B)
         ub_b = r.json()["item"]["user_book_id"]
         r = await c.patch(f"/books/{ub_b}", json={"overrides": {"title": "B's Better Title"}}, headers=B)
         check("B override", r.status_code == 200 and r.json()["book"]["title"] == "B's Better Title" and r.json()["has_overrides"], r.text[:300])
-        r = await c.get(f"/books/{shared_item['user_book_id']}", headers=A)
-        check("A unaffected by B override", r.json()["book"]["title"] == "Smoke Manual Book")
+        r = await c.get(f"/books/{ub_2states}", headers=A)
+        check("A unaffected by B override", r.json()["book"]["title"] != "B's Better Title")
         r = await c.post("/books", json={"book_id": private_book_id}, headers=B)
         check("B cannot add A's private book", r.status_code == 404)
         r = await c.patch(f"/books/{ub_b}", json={"reset_overrides": True}, headers=B)
-        check("reset overrides", r.json()["book"]["title"] == "Smoke Manual Book" and not r.json()["has_overrides"])
+        check("reset overrides", r.json()["book"]["title"] != "B's Better Title" and not r.json()["has_overrides"])
         r = await c.patch(f"/books/{ub_2states}", json={"rating": None, "read_status": "reading"}, headers=A)
         check("clear rating", r.status_code == 200 and r.json()["rating"] is None, r.text[:200])
 
@@ -263,7 +266,8 @@ async def cleanup_db(emails, manual_isbn):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from app.db.mongodb import books_collection, get_covers_bucket, isbn_misses_collection, users_collection
 
-    b = await books_collection.find_one({"isbn_13": manual_isbn, "source": "user_submitted"})
+    # Normally deleted with its owner's book; this catches a failed run.
+    b = await books_collection.find_one({"isbn_13": manual_isbn, "owner_user_id": {"$exists": True}})
     if b:
         if (b.get("cover_url") or "").startswith("/covers/"):
             from bson import ObjectId

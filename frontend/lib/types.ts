@@ -15,8 +15,12 @@ export interface Book {
   source?: string | null
   sources?: string[]
   page_count?: number | null
+  /** Typed in by hand: only its owner can see it. */
   is_private?: boolean
+  /** From an ISBN lookup: the user's entry for this book, if they own it. */
   user_book_id?: string | null
+  /** From an ISBN lookup: how many copies the user owns (0 = none). */
+  owned_copies?: number
   /** Preset genres / tags the server suggests from the catalogue subjects. */
   suggested_genres?: string[]
   suggested_tags?: string[]
@@ -34,6 +38,19 @@ export type OverridableField =
 
 export type BookOverrides = Partial<Pick<Book, OverridableField>>
 
+/** One physical copy of a book. */
+export interface BookCopy {
+  id: string
+  /** 1-based position, for "Copy 2" when there is no label. */
+  number: number
+  label?: string | null
+  condition?: string | null
+  notes?: string | null
+  added_at?: string
+  /** Only on a single book's detail: the shelves this copy is on. */
+  shelf_ids?: string[]
+}
+
 export interface UserBook {
   user_book_id: string
   book_id: string
@@ -48,14 +65,30 @@ export interface UserBook {
   added_at?: string | null
   has_overrides: boolean
   overrides: BookOverrides
+  copies: BookCopy[]
+  copy_count: number
+  /** In a shelf listing: how many of the copies are on that shelf. */
+  copies_here?: number | null
+  /** Only on a single book's detail: every shelf any copy is on. */
+  shelf_ids?: string[]
 }
 
-export interface Library {
+export interface Shelf {
   id: string
   name: string
   is_public: boolean
   is_default: boolean
   slug: string
+  /** Distinct books on the shelf. */
+  book_count: number
+  /** Copies on the shelf (can be more than books). */
+  copy_count: number
+}
+
+/** The public-link settings of "All my books". */
+export interface CollectionLink {
+  is_public: boolean
+  slug: string | null
   book_count: number
 }
 
@@ -67,8 +100,8 @@ export interface Paginated<T> {
   total_pages: number
 }
 
-export interface LibraryPage extends Paginated<UserBook> {
-  library: Pick<Library, "id" | "name" | "is_public" | "is_default" | "slug">
+export interface ShelfPage extends Paginated<UserBook> {
+  shelf: Pick<Shelf, "id" | "name" | "is_public" | "is_default" | "slug">
 }
 
 export interface PublicBook {
@@ -82,10 +115,23 @@ export interface PublicBook {
   cover_url?: string | null
   isbn_13?: string | null
   genres: string[]
+  /** Copies (on this shelf, or in the whole collection). */
+  copies?: number
 }
 
-export interface PublicLibraryPage extends Paginated<PublicBook> {
-  library: { name: string; book_count: number; genres: string[]; updated_at?: string }
+export interface PublicInfo {
+  kind: "shelf" | "collection"
+  name: string
+  book_count: number
+  genres: string[]
+  updated_at?: string
+  /** Collection pages only: the owner's other public shelves. */
+  shelves?: { name: string; slug: string; book_count: number }[]
+}
+
+export interface PublicPage extends Paginated<PublicBook> {
+  shelf?: PublicInfo
+  collection?: PublicInfo
 }
 
 export interface SearchCandidate {
@@ -112,6 +158,12 @@ export interface UserFields {
   read_status: ReadStatus
 }
 
+export interface CopyFields {
+  label?: string | null
+  condition?: string | null
+  notes?: string | null
+}
+
 export interface ListParams {
   q?: string
   genre?: string
@@ -129,4 +181,9 @@ export const EMPTY_USER_FIELDS: UserFields = {
   personal_notes: null,
   rating: null,
   read_status: "unread",
+}
+
+/** "Copy 2", or the label the user gave it. */
+export function copyName(c: Pick<BookCopy, "label" | "number">): string {
+  return c.label?.trim() || `Copy ${c.number}`
 }
