@@ -87,7 +87,7 @@ function ShareDialogView({
 
   const describe: Record<Visibility, string> = {
     private: `Only you can see this ${noun}.`,
-    restricted: `Only the accounts you add below can open the link, after signing in. Anyone else sees "no access".`,
+    restricted: `Only the accounts you add below can open the link, after signing in`,
     public: "Anyone who has the link can view it, no account needed.",
   }
 
