@@ -31,9 +31,16 @@ function passwordChecks(pw: string) {
   ]
 }
 
+/** Where to go after signing in. Only same-site paths, never "//host" or "https://…". */
+function safeNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/dashboard"
+  return raw
+}
+
 export function AuthForm() {
   const router = useRouter()
   const params = useSearchParams()
+  const next = safeNext(params.get("next"))
   const [mode, setMode] = React.useState<Mode>("login")
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -45,7 +52,7 @@ export function AuthForm() {
 
   React.useEffect(() => {
     if (getToken()) {
-      router.replace("/dashboard")
+      router.replace(next)
       return
     }
     if (params.get("expired")) toast.info("Your session expired. Please sign in again.")
@@ -68,7 +75,7 @@ export function AuthForm() {
   const signedIn = (token: string, message: string) => {
     storeToken(token)
     toast.success(message)
-    router.replace("/dashboard")
+    router.replace(next)
   }
 
   const run = async (fn: () => Promise<void>) => {

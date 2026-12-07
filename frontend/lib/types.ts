@@ -73,10 +73,28 @@ export interface UserBook {
   shelf_ids?: string[]
 }
 
+/**
+ * private:    only you
+ * restricted: you + the accounts you invite (they must sign in)
+ * public:     anyone with the link
+ */
+export type Visibility = "private" | "restricted" | "public"
+
+/** An account invited to a restricted shelf or collection. */
+export interface AccessEntry {
+  user_id: string
+  email: string
+  added_at?: string
+}
+
 export interface Shelf {
   id: string
   name: string
+  visibility: Visibility
+  /** Same as visibility === "public" (kept for older code). */
   is_public: boolean
+  /** Accounts invited when visibility is "restricted". */
+  access: AccessEntry[]
   is_default: boolean
   slug: string
   /** Distinct books on the shelf. */
@@ -87,8 +105,10 @@ export interface Shelf {
 
 /** The public-link settings of "All my books". */
 export interface CollectionLink {
+  visibility: Visibility
   is_public: boolean
   slug: string | null
+  access: AccessEntry[]
   book_count: number
 }
 
@@ -122,16 +142,25 @@ export interface PublicBook {
 export interface PublicInfo {
   kind: "shelf" | "collection"
   name: string
+  visibility?: Visibility
+  /** Who is looking: the owner, an invited/signed-in account, or a visitor. */
+  viewer?: "owner" | "member" | "anonymous"
   book_count: number
   genres: string[]
   updated_at?: string
   /** Collection pages only: the owner's other public shelves. */
-  shelves?: { name: string; slug: string; book_count: number }[]
+  shelves?: { name: string; slug: string; book_count: number; visibility?: Visibility }[]
 }
 
 export interface PublicPage extends Paginated<PublicBook> {
   shelf?: PublicInfo
   collection?: PublicInfo
+}
+
+/** Pages other people shared with the signed-in account. */
+export interface SharedWithMe {
+  shelves: { name: string; slug: string; owner: string; book_count: number }[]
+  collections: { name: string; slug: string; owner: string }[]
 }
 
 export interface SearchCandidate {

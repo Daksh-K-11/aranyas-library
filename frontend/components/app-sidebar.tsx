@@ -1,11 +1,11 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   BookOpen,
   Edit3,
-  Globe,
   LibraryIcon,
   Loader2,
   LogOut,
@@ -14,6 +14,7 @@ import {
   Share2,
   SquareLibrary,
   Trash2,
+  Users,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -53,12 +54,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { ShareCollectionDialog, ShareShelfDialog } from "@/components/share-dialog"
+import { ShareCollectionDialog, ShareShelfDialog, VISIBILITY_META, VisibilityIcon } from "@/components/share-dialog"
 import { api, errorMessage } from "@/lib/api"
 import { clearToken } from "@/lib/auth"
-import type { Shelf } from "@/lib/types"
+import type { SharedWithMe, Shelf, Visibility } from "@/lib/types"
+import { cn } from "@/lib/utils"
 
 interface AppSidebarProps {
   shelves: Shelf[]
@@ -67,7 +68,7 @@ interface AppSidebarProps {
   onShelfSelect: (id: string | null) => void
   onShelvesChange: () => void
   totalBooks: number | null
-  collectionPublic: boolean
+  collectionVisibility: Visibility
   onCollectionChange: () => void
   user?: { email: string; name?: string | null } | null
 }
@@ -79,7 +80,7 @@ export function AppSidebar({
   onShelfSelect,
   onShelvesChange,
   totalBooks,
-  collectionPublic,
+  collectionVisibility,
   onCollectionChange,
   user,
 }: AppSidebarProps) {
@@ -91,6 +92,12 @@ export function AppSidebar({
   const [shareShelf, setShareShelf] = React.useState<Shelf | null>(null)
   const [deleteShelf, setDeleteShelf] = React.useState<Shelf | null>(null)
   const [shareAll, setShareAll] = React.useState(false)
+  const [shared, setShared] = React.useState<SharedWithMe | null>(null)
+
+  React.useEffect(() => {
+    api.sharedWithMe().then(setShared).catch(() => {})
+  }, [])
+  const sharedCount = (shared?.shelves.length ?? 0) + (shared?.collections.length ?? 0)
 
   const select = (id: string | null) => {
     onShelfSelect(id)
@@ -116,7 +123,7 @@ export function AppSidebar({
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton isActive={activeShelfId === null} onClick={() => select(null)} className="h-10 pr-14">
-                {collectionPublic ? <Globe className="text-[color:var(--success)]" /> : <BookOpen />}
+                {collectionVisibility !== "private" ? <VisibilityIcon visibility={collectionVisibility} /> : <BookOpen />}
                 <span className="font-medium">All my books</span>
               </SidebarMenuButton>
               {totalBooks !== null ? <SidebarMenuBadge className="right-8">{totalBooks}</SidebarMenuBadge> : null}
@@ -157,7 +164,7 @@ export function AppSidebar({
                         className="h-10 pr-14"
                         tooltip={shelf.name}
                       >
-                        {shelf.is_public ? <Globe className="text-[color:var(--success)]" /> : <SquareLibrary />}
+                        {shelf.visibility !== "private" ? <VisibilityIcon visibility={shelf.visibility} /> : <SquareLibrary />}
                         <span className="truncate font-medium">{shelf.name}</span>
                       </SidebarMenuButton>
                       <SidebarMenuBadge className="right-8">{shelf.book_count}</SidebarMenuBadge>
@@ -196,6 +203,43 @@ export function AppSidebar({
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+
+        {sharedCount ? (
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-[11px] font-semibold uppercase tracking-wider">Shared with me</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {shared?.collections.map((c) => (
+                  <SidebarMenuItem key={`c-${c.slug}`}>
+                    <SidebarMenuButton asChild className="h-auto min-h-10 py-1.5" tooltip={c.name}>
+                      <Link href={`/collection/${c.slug}`}>
+                        <BookOpen />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{c.name}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground">All their books</span>
+                        </span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+                {shared?.shelves.map((s) => (
+                  <SidebarMenuItem key={`s-${s.slug}`}>
+                    <SidebarMenuButton asChild className="h-auto min-h-10 py-1.5 pr-10" tooltip={`${s.name} · ${s.owner}`}>
+                      <Link href={`/shelf/${s.slug}`}>
+                        <Users />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{s.name}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground">from {s.owner}</span>
+                        </span>
+                      </Link>
+                    </SidebarMenuButton>
+                    <SidebarMenuBadge>{s.book_count}</SidebarMenuBadge>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : null}
       </SidebarContent>
 
       <SidebarFooter className="p-3">
@@ -255,13 +299,13 @@ function CreateShelfDialog({
   onCreated: (shelf: Shelf) => void
 }) {
   const [name, setName] = React.useState("")
-  const [isPublic, setIsPublic] = React.useState(false)
+  const [visibility, setVisibility] = React.useState<Visibility>("private")
   const [busy, setBusy] = React.useState(false)
 
   React.useEffect(() => {
     if (open) {
       setName("")
-      setIsPublic(false)
+      setVisibility("private")
     }
   }, [open])
 
@@ -270,7 +314,7 @@ function CreateShelfDialog({
     if (!name.trim()) return
     setBusy(true)
     try {
-      const { shelf } = await api.createShelf(name.trim(), isPublic)
+      const { shelf } = await api.createShelf(name.trim(), visibility)
       toast.success(`Created “${shelf.name}”`)
       onOpenChange(false)
       onCreated(shelf)
@@ -303,13 +347,38 @@ function CreateShelfDialog({
               required
             />
           </div>
-          <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
-            <span>
-              <span className="block text-sm font-medium">Public link</span>
-              <span className="block text-xs text-muted-foreground">Anyone with the link can browse this shelf.</span>
-            </span>
-            <Switch checked={isPublic} onCheckedChange={setIsPublic} />
-          </label>
+          <div className="grid gap-2">
+            <Label>Who can see it</Label>
+            <div role="radiogroup" aria-label="Who can see it" className="grid grid-cols-3 gap-2">
+              {(Object.keys(VISIBILITY_META) as Visibility[]).map((v) => {
+                const meta = VISIBILITY_META[v]
+                const Icon = meta.icon
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={visibility === v}
+                    onClick={() => setVisibility(v)}
+                    className={cn(
+                      "flex flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-center text-xs font-medium transition",
+                      visibility === v ? "border-primary bg-primary/5 ring-1 ring-primary" : "text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    <Icon className="size-4" />
+                    {{ private: "Private", restricted: "Invite only", public: "Public" }[v]}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {visibility === "restricted"
+                ? "After creating it, use Share… to add the accounts that may open it."
+                : visibility === "public"
+                  ? "Anyone with the link can browse this shelf."
+                  : "Only you can see it. You can share it later."}
+            </p>
+          </div>
           <DialogFooter>
             <Button type="submit" disabled={busy || !name.trim()} className="w-full sm:w-auto">
               {busy && <Loader2 className="size-4 animate-spin" />} Create shelf

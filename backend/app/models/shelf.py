@@ -1,9 +1,14 @@
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, model_validator
 
 from app.models.common import IdList
 from app.utils.text import clean_str
+
+# private:    only the owner
+# restricted: the owner plus the accounts they invite (sign-in required)
+# public:     anyone with the link
+Visibility = Literal["private", "restricted", "public"]
 
 
 def _name(v: str) -> str:
@@ -16,14 +21,26 @@ def _name(v: str) -> str:
 ShelfName = Annotated[str, Field(max_length=200), AfterValidator(_name)]
 
 
-class ShelfCreate(BaseModel):
-    name: ShelfName
-    is_public: bool = False
+class _VisibilityIn(BaseModel):
+    """Accepts ``visibility`` or the older boolean ``is_public``."""
 
-
-class ShelfUpdate(BaseModel):
-    name: Optional[ShelfName] = None
+    visibility: Optional[Visibility] = None
     is_public: Optional[bool] = None
+
+    def resolved_visibility(self) -> Optional[str]:
+        if self.visibility is not None:
+            return self.visibility
+        if self.is_public is not None:
+            return "public" if self.is_public else "private"
+        return None
+
+
+class ShelfCreate(_VisibilityIn):
+    name: ShelfName
+
+
+class ShelfUpdate(_VisibilityIn):
+    name: Optional[ShelfName] = None
 
 
 class ShelfBooksChange(BaseModel):
@@ -44,5 +61,15 @@ class ShelfBooksChange(BaseModel):
         return self
 
 
-class CollectionUpdate(BaseModel):
-    is_public: bool
+class CollectionUpdate(_VisibilityIn):
+    @model_validator(mode="after")
+    def _one_required(self):
+        if self.resolved_visibility() is None:
+            raise ValueError("Give visibility")
+        return self
+
+
+class AccessAdd(BaseModel):
+    """Invite an existing account by its email address."""
+
+    email: EmailStr

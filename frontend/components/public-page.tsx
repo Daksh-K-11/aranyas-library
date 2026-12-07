@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { BookOpen, Copy, Library, Lock, Search, SquareLibrary } from "lucide-react"
+import { BookOpen, Copy, Library, LogIn, Lock, Search, ShieldX, SquareLibrary, Users } from "lucide-react"
 import { BookCover } from "@/components/book-cover"
 import { PaginationBar } from "@/components/pagination-bar"
 import { ResponsiveModal } from "@/components/responsive-modal"
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useDebounce } from "@/hooks/use-debounce"
 import { ApiError, api, errorMessage } from "@/lib/api"
+import { clearToken, getToken } from "@/lib/auth"
 import type { PublicBook, PublicPage as PublicPageData } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -54,7 +55,7 @@ function PublicPageInner({ kind, slug }: { kind: PublicKind; slug: string }) {
 
   const [data, setData] = React.useState<PublicPageData | null>(null)
   const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState<{ notFound: boolean; message: string } | null>(null)
+  const [error, setError] = React.useState<{ status: number; message: string } | null>(null)
   const [selected, setSelected] = React.useState<PublicBook | null>(null)
 
   const setParams = React.useCallback(
@@ -89,13 +90,22 @@ function PublicPageInner({ kind, slug }: { kind: PublicKind; slug: string }) {
       })
       .catch((e) => {
         if ((e as Error)?.name === "AbortError") return
-        setError({ notFound: e instanceof ApiError && e.status === 404, message: errorMessage(e) })
+        setError({ status: e instanceof ApiError ? e.status : 0, message: errorMessage(e) })
       })
       .finally(() => !ctrl.signal.aborted && setLoading(false))
     return () => ctrl.abort()
   }, [kind, slug, params, genre, page, sort, order])
 
-  if (error?.notFound) {
+  // Invite-only page: sign in, or this account isn't on the list.
+  if (error?.status === 401 || error?.status === 403) {
+    return (
+      <Shell>
+        <AccessGate noun={words.noun} needsLogin={error.status === 401} returnTo={pathname} />
+      </Shell>
+    )
+  }
+
+  if (error?.status === 404) {
     return (
       <Shell>
         <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
@@ -120,7 +130,14 @@ function PublicPageInner({ kind, slug }: { kind: PublicKind; slug: string }) {
     <Shell>
       <section className="border-b bg-secondary/40">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
-          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{words.label}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{words.label}</p>
+            {info?.visibility === "restricted" ? (
+              <span className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <Users className="size-3" /> {info.viewer === "owner" ? "Invite only (you own this)" : "Shared with you"}
+              </span>
+            ) : null}
+          </div>
           {info ? (
             <>
               <h1 className="mt-2 break-words font-serif text-3xl font-semibold sm:text-5xl">{info.name}</h1>
@@ -329,7 +346,63 @@ function Grid({ children, className }: { children: React.ReactNode; className?: 
   )
 }
 
+/** Shown instead of the page when it is invite-only and the visitor can't open it. */
+function AccessGate({ noun, needsLogin, returnTo }: { noun: string; needsLogin: boolean; returnTo: string }) {
+  const [email, setEmail] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    if (!needsLogin) api.me().then((u) => setEmail(u.email)).catch(() => {})
+  }, [needsLogin])
+  const signInHref = `/?next=${encodeURIComponent(returnTo)}`
+
+  return (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+      <div className="mb-5 flex size-16 items-center justify-center rounded-full bg-secondary">
+        {needsLogin ? <Users className="size-7 text-muted-foreground" /> : <ShieldX className="size-7 text-muted-foreground" />}
+      </div>
+      <h1 className="font-serif text-2xl font-semibold">
+        {needsLogin ? `This ${noun} is shared with specific people` : "You don't have access"}
+      </h1>
+      <p className="mt-2 max-w-sm text-sm text-muted-foreground">
+        {needsLogin
+          ? "Sign in with the account the owner invited to see it."
+          : `${email ? `You're signed in as ${email}. ` : ""}This account isn't on the owner's list. Ask them to add your email, or switch to the account they invited.`}
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-2">
+        {needsLogin ? (
+          <Button
+            className="rounded-full"
+            onClick={() => {
+              // A token the server no longer accepts (e.g. after a password
+              // reset) would otherwise bounce straight back here.
+              clearToken()
+              window.location.href = signInHref
+            }}
+          >
+            <LogIn className="size-4" /> Sign in
+          </Button>
+        ) : (
+          <Button
+            className="rounded-full"
+            variant="outline"
+            onClick={() => {
+              clearToken()
+              window.location.href = signInHref
+            }}
+          >
+            <LogIn className="size-4" /> Switch account
+          </Button>
+        )}
+        <Button asChild variant="ghost" className="rounded-full">
+          <Link href={needsLogin ? "/" : "/dashboard"}>{needsLogin ? "Create an account" : "Go to my books"}</Link>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
+  const [signedIn, setSignedIn] = React.useState(false)
+  React.useEffect(() => setSignedIn(!!getToken()), [])
   return (
     <div className="min-h-[100dvh] bg-background">
       <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur-md">
@@ -341,7 +414,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-1">
             <ThemeToggle />
             <Button asChild variant="outline" size="sm" className="rounded-full">
-              <Link href="/">Sign in</Link>
+              <Link href={signedIn ? "/dashboard" : "/"}>{signedIn ? "My books" : "Sign in"}</Link>
             </Button>
           </div>
         </div>

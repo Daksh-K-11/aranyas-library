@@ -8,10 +8,12 @@ import type {
   Paginated,
   PublicPage,
   SearchCandidate,
+  SharedWithMe,
   Shelf,
   ShelfPage,
   UserBook,
   UserFields,
+  Visibility,
 } from "@/lib/types"
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "")
@@ -47,7 +49,9 @@ function messageFrom(data: any, status: number): string {
 type QueryValue = string | number | boolean | undefined | null
 type FetchOptions = Omit<RequestInit, "body"> & {
   body?: unknown
-  auth?: boolean
+  /** true: must be signed in. "optional": send the token if there is one
+   * (pages that also work signed out); a 401 then just means "sign in". */
+  auth?: boolean | "optional"
   query?: Record<string, QueryValue>
 }
 
@@ -60,7 +64,10 @@ export async function apiFetch<T = unknown>(path: string, opts: FetchOptions = {
     }
   }
   const h = new Headers(headers)
-  if (auth) {
+  if (auth === "optional") {
+    const token = getToken()
+    if (token) h.set("Authorization", `Bearer ${token}`)
+  } else if (auth) {
     const token = getToken()
     if (!token) {
       handleUnauthorized()
@@ -93,7 +100,7 @@ export async function apiFetch<T = unknown>(path: string, opts: FetchOptions = {
     }
   }
   if (!res.ok) {
-    if (res.status === 401 && auth) handleUnauthorized()
+    if (res.status === 401 && auth === true) handleUnauthorized()
     throw new ApiError(res.status, messageFrom(data, res.status), data)
   }
   return data as T
@@ -232,10 +239,15 @@ export const api = {
 
   // --------------------------------------------------------------- shelves
   shelves: () => apiFetch<Shelf[]>("/shelves"),
-  createShelf: (name: string, is_public: boolean) =>
-    apiFetch<{ shelf: Shelf }>("/shelves", { method: "POST", body: { name, is_public } }),
-  updateShelf: (id: string, body: { name?: string; is_public?: boolean }) =>
+  createShelf: (name: string, visibility: Visibility) =>
+    apiFetch<{ shelf: Shelf }>("/shelves", { method: "POST", body: { name, visibility } }),
+  updateShelf: (id: string, body: { name?: string; visibility?: Visibility }) =>
     apiFetch<{ shelf: Shelf }>(`/shelves/${id}`, { method: "PATCH", body }),
+  /** Invite an existing account (by email) to a restricted shelf. */
+  addShelfAccess: (id: string, email: string) =>
+    apiFetch<{ shelf: Shelf; message: string }>(`/shelves/${id}/access`, { method: "POST", body: { email } }),
+  removeShelfAccess: (id: string, userId: string) =>
+    apiFetch<{ shelf: Shelf }>(`/shelves/${id}/access/${userId}`, { method: "DELETE" }),
   regenerateShelfLink: (id: string) => apiFetch<{ shelf: Shelf }>(`/shelves/${id}/regenerate-link`, { method: "POST" }),
   deleteShelf: (id: string) => apiFetch(`/shelves/${id}`, { method: "DELETE" }),
   listShelfBooks: (shelfId: string, p: ListParams, signal?: AbortSignal) =>
@@ -246,17 +258,24 @@ export const api = {
 
   // ------------------------------------------- public link for all books
   collection: () => apiFetch<CollectionLink>("/collection"),
-  updateCollection: (is_public: boolean) =>
-    apiFetch<CollectionLink>("/collection", { method: "PATCH", body: { is_public } }),
+  updateCollection: (visibility: Visibility) =>
+    apiFetch<CollectionLink>("/collection", { method: "PATCH", body: { visibility } }),
   regenerateCollectionLink: () => apiFetch<CollectionLink>("/collection/regenerate-link", { method: "POST" }),
+  addCollectionAccess: (email: string) =>
+    apiFetch<CollectionLink>("/collection/access", { method: "POST", body: { email } }),
+  removeCollectionAccess: (userId: string) =>
+    apiFetch<CollectionLink>(`/collection/access/${userId}`, { method: "DELETE" }),
+
+  /** Shelves / collections other people shared with me. */
+  sharedWithMe: () => apiFetch<SharedWithMe>("/shared"),
 
   // ---------------------------------------------------------------- public
   publicShelf: (slug: string, p: ListParams, signal?: AbortSignal) =>
-    apiFetch<PublicPage>(`/public/shelf/${encodeURIComponent(slug)}`, { query: listQuery(p), auth: false, signal }),
+    apiFetch<PublicPage>(`/public/shelf/${encodeURIComponent(slug)}`, { query: listQuery(p), auth: "optional", signal }),
   publicCollection: (slug: string, p: ListParams, signal?: AbortSignal) =>
     apiFetch<PublicPage>(`/public/collection/${encodeURIComponent(slug)}`, {
       query: listQuery(p),
-      auth: false,
+      auth: "optional",
       signal,
     }),
 }

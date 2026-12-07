@@ -106,6 +106,9 @@ async def ensure_indexes():
     # shelves
     await _ensure(shelves_collection, [("user_id", ASCENDING), ("created_at", ASCENDING)], name="shelves_user_idx")
     await _ensure(shelves_collection, [("slug", ASCENDING)], unique=True, name="shelves_slug_unique_idx")
+    # "shared with me": shelves / collections that list this account
+    await _ensure(shelves_collection, [("access.user_id", ASCENDING)], name="shelves_access_user_idx")
+    await _ensure(users_collection, [("collection.access.user_id", ASCENDING)], name="users_collection_access_idx")
 
     # shelf_books: one row per copy per shelf
     await _ensure(

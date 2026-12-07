@@ -35,3 +35,14 @@ async def get_current_user(token: str | None = Depends(oauth2_scheme)) -> str:
     if int(payload.get("tv", 0)) != int(user.get("token_version", 0)):
         raise _CREDENTIALS_ERROR
     return user_id
+
+
+async def get_optional_user(token: str | None = Depends(oauth2_scheme)) -> str | None:
+    """The signed-in user for pages that also work signed out (public links).
+    A missing, expired or revoked token just means "anonymous"."""
+    if not token:
+        return None
+    try:
+        return await get_current_user(token)
+    except HTTPException:
+        return None

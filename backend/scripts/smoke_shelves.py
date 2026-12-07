@@ -205,7 +205,8 @@ async def run(c, A, B):
     check("private shelf is 404", r.status_code == 404)
 
     r = await c.get("/collection", headers=A)
-    check("collection private by default", r.json() == {"is_public": False, "slug": None, "book_count": 2}, r.text)
+    check("collection private by default",
+          r.json() == {"visibility": "private", "is_public": False, "slug": None, "access": [], "book_count": 2}, r.text)
     r = await c.patch("/collection", json={"is_public": True}, headers=A)
     col = r.json()
     check("make collection public", col["is_public"] and col["slug"], r.text)

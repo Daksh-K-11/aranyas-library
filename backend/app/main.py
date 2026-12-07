@@ -11,7 +11,7 @@ from app.core.http import close_http_client
 from app.core.ratelimit import limiter
 from app.db.indexes import ensure_indexes
 from app.db.migrations import run_migrations
-from app.routes import auth, books, collection, covers, isbn, legacy, public_url, shelves
+from app.routes import auth, books, collection, covers, isbn, legacy, public_url, shared, shelves
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("library")
@@ -56,7 +56,10 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "cross-origin")
-    if request.url.path.startswith(("/auth", "/books", "/shelves", "/collection", "/library", "/librarybooks", "/isbn")):
+    # Pages can depend on who is signed in (restricted sharing): never cache them in shared caches.
+    if request.url.path.startswith(
+        ("/auth", "/books", "/shelves", "/collection", "/library", "/librarybooks", "/isbn", "/public", "/shared")
+    ):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -66,6 +69,7 @@ app.include_router(books.router)
 app.include_router(isbn.router)
 app.include_router(shelves.router)
 app.include_router(collection.router)
+app.include_router(shared.router)
 app.include_router(legacy.library)
 app.include_router(legacy.librarybooks)
 app.include_router(public_url.router)

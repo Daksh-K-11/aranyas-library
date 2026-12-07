@@ -2,14 +2,14 @@
 
 import * as React from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { BookOpen, Globe, Loader2, Plus, Search, Share2, SlidersHorizontal, X } from "lucide-react"
+import { BookOpen, Loader2, Plus, Search, Share2, SlidersHorizontal, X } from "lucide-react"
 import { toast } from "sonner"
 import { AppSidebar } from "@/components/app-sidebar"
 import { AddBookModal } from "@/components/add-book/add-book-modal"
 import { BookCard, BookCardSkeleton } from "@/components/book-card"
 import { BookDetailView } from "@/components/book-detail-view"
 import { PaginationBar } from "@/components/pagination-bar"
-import { ShareCollectionDialog, ShareShelfDialog } from "@/components/share-dialog"
+import { ShareCollectionDialog, ShareShelfDialog, VisibilityIcon } from "@/components/share-dialog"
 import { STATUS_META } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -20,7 +20,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { useDebounce } from "@/hooks/use-debounce"
 import { api, errorMessage } from "@/lib/api"
 import { getToken } from "@/lib/auth"
-import type { ReadStatus, Shelf, UserBook } from "@/lib/types"
+import type { ReadStatus, Shelf, UserBook, Visibility } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 24
@@ -86,7 +86,7 @@ function DashboardContent() {
   const [user, setUser] = React.useState<{ email: string; name?: string | null } | null>(null)
   const [shelves, setShelves] = React.useState<Shelf[]>([])
   const [shelvesLoading, setShelvesLoading] = React.useState(true)
-  const [collectionPublic, setCollectionPublic] = React.useState(false)
+  const [collectionVisibility, setCollectionVisibility] = React.useState<Visibility>("private")
   const [facets, setFacets] = React.useState<{ genres: string[]; tags: string[] }>({ genres: [], tags: [] })
   const [books, setBooks] = React.useState<UserBook[]>([])
   const [total, setTotal] = React.useState(0)
@@ -115,7 +115,7 @@ function DashboardContent() {
   const loadCollection = React.useCallback(() => {
     api
       .collection()
-      .then((c) => setCollectionPublic(c.is_public))
+      .then((c) => setCollectionVisibility(c.visibility ?? (c.is_public ? "public" : "private")))
       .catch(() => {})
   }, [])
 
@@ -197,7 +197,15 @@ function DashboardContent() {
 
   if (!ready) return null
 
-  const isPublicView = activeShelf ? activeShelf.is_public : !activeShelfId && collectionPublic
+  const viewVisibility: Visibility = activeShelf
+    ? (activeShelf.visibility ?? (activeShelf.is_public ? "public" : "private"))
+    : collectionVisibility
+  const shareTitle =
+    viewVisibility === "public"
+      ? "Public. Click to share."
+      : viewVisibility === "restricted"
+        ? "Shared with invited accounts. Click to manage."
+        : "Private. Click to share."
 
   return (
     <SidebarProvider>
@@ -212,7 +220,7 @@ function DashboardContent() {
         }}
         onShelvesChange={loadShelves}
         totalBooks={allCount}
-        collectionPublic={collectionPublic}
+        collectionVisibility={collectionVisibility}
         onCollectionChange={loadCollection}
         user={user}
       />
@@ -230,9 +238,9 @@ function DashboardContent() {
                 className="size-8 shrink-0 rounded-full"
                 onClick={() => (activeShelf ? setShareShelf(activeShelf) : setShareAll(true))}
                 aria-label={activeShelf ? "Share shelf" : "Share all my books"}
-                title={isPublicView ? "Public. Click to share." : "Private. Click to share."}
+                title={shareTitle}
               >
-                {isPublicView ? <Globe className="size-4 text-[color:var(--success)]" /> : <Share2 className="size-4" />}
+                {viewVisibility !== "private" ? <VisibilityIcon visibility={viewVisibility} className="size-4" /> : <Share2 className="size-4" />}
               </Button>
             ) : null}
           </div>
@@ -532,7 +540,7 @@ function DashboardContent() {
       <ShareCollectionDialog
         open={shareAll}
         onClose={() => setShareAll(false)}
-        onChanged={(c) => setCollectionPublic(c.is_public)}
+        onChanged={(c) => setCollectionVisibility(c.visibility)}
       />
     </SidebarProvider>
   )

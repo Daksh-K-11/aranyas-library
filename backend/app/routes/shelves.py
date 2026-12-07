@@ -8,8 +8,9 @@ from slugify import slugify
 
 from app.auth.deps import get_current_user
 from app.db.mongodb import shelf_books_collection, shelves_collection
-from app.models.shelf import ShelfBooksChange, ShelfCreate, ShelfUpdate
+from app.models.shelf import AccessAdd, ShelfBooksChange, ShelfCreate, ShelfUpdate
 from app.models.user_books import ReadStatus
+from app.services.access import resolve_invitee, serialize_access, visibility_fields, visibility_of
 from app.services.listing import PRIVATE_PROJECTION, build_listing_pipeline, run_listing, serialize_private, user_book_match
 from app.services.shelf_ops import (
     get_owned_shelf,
@@ -38,11 +39,15 @@ def make_slug(name: str, fallback: str = "shelf") -> str:
 
 
 def serialize_shelf(shelf: dict, counts: Optional[dict] = None) -> dict:
+    """Owner's view of a shelf (includes who it is shared with)."""
     counts = counts or {}
+    visibility = visibility_of(shelf)
     return {
         "id": str(shelf["_id"]),
         "name": shelf["name"],
-        "is_public": bool(shelf.get("is_public")),
+        "visibility": visibility,
+        "is_public": visibility == "public",
+        "access": serialize_access(shelf),
         "is_default": bool(shelf.get("is_default")),
         "slug": shelf["slug"],
         "book_count": counts.get("books", 0),
@@ -69,7 +74,8 @@ async def create_shelf_for(user_id: str, data: ShelfCreate) -> dict:
     doc = {
         "user_id": user_id,
         "name": data.name,
-        "is_public": data.is_public,
+        **visibility_fields(data.resolved_visibility() or "private"),
+        "access": [],
         "is_default": False,
         "created_at": now,
         "updated_at": now,
@@ -103,7 +109,12 @@ async def edit_shelf(shelf_id: str, data: ShelfUpdate, user_id: str = Depends(ge
     shelf = await get_owned_shelf(shelf_id, user_id)
     if shelf.get("is_default"):
         raise HTTPException(400, "The default shelf cannot be edited")
-    updates = data.model_dump(exclude_unset=True, exclude_none=True)
+    updates = {}
+    if data.name is not None:
+        updates["name"] = data.name
+    visibility = data.resolved_visibility()
+    if visibility is not None:
+        updates.update(visibility_fields(visibility))
     if not updates:
         raise HTTPException(400, "No fields to update")
     # The slug is intentionally NOT changed on rename so shared links keep working.
@@ -128,6 +139,31 @@ async def regenerate_link(shelf_id: str, user_id: str = Depends(get_current_user
         raise HTTPException(500, "Could not regenerate the link, please retry")
     shelf["slug"] = slug
     return shelf_response(shelf, "Link regenerated", await _counts_for(shelf))
+
+
+@router.post("/{shelf_id}/access", status_code=201)
+async def add_shelf_access(shelf_id: str, data: AccessAdd, user_id: str = Depends(get_current_user)):
+    """Let another account (by email) open this shelf when it is restricted."""
+    shelf = await get_owned_shelf(shelf_id, user_id)
+    entry = await resolve_invitee(data.email, user_id, shelf.get("access") or [])
+    res = await shelves_collection.update_one(
+        {"_id": shelf["_id"], "access.user_id": {"$ne": entry["user_id"]}},
+        {"$push": {"access": entry}, "$set": {"updated_at": _now()}},
+    )
+    if not res.modified_count:
+        raise HTTPException(409, "That account already has access.")
+    shelf = await get_owned_shelf(shelf_id, user_id)
+    return shelf_response(shelf, f"{entry['email']} can now open this shelf", await _counts_for(shelf))
+
+
+@router.delete("/{shelf_id}/access/{member_id}")
+async def remove_shelf_access(shelf_id: str, member_id: str, user_id: str = Depends(get_current_user)):
+    shelf = await get_owned_shelf(shelf_id, user_id)
+    await shelves_collection.update_one(
+        {"_id": shelf["_id"]}, {"$pull": {"access": {"user_id": member_id}}, "$set": {"updated_at": _now()}}
+    )
+    shelf = await get_owned_shelf(shelf_id, user_id)
+    return shelf_response(shelf, "Access removed", await _counts_for(shelf))
 
 
 @router.delete("/{shelf_id}")
@@ -162,7 +198,8 @@ async def list_shelf_books(
     info = {
         "id": str(shelf["_id"]),
         "name": shelf["name"],
-        "is_public": shelf.get("is_public", False),
+        "visibility": visibility_of(shelf),
+        "is_public": visibility_of(shelf) == "public",
         "is_default": shelf.get("is_default", False),
         "slug": shelf["slug"],
     }
